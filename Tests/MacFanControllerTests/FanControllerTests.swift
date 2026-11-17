@@ -1162,5 +1162,25 @@ final class FanControllerTests: XCTestCase {
         XCTAssertTrue(statusController.isPopoverShown)
         statusController.closePopover()
         XCTAssertFalse(statusController.isPopoverShown)
+
+        // 6. Test target-action performClick dispatch
+        button.performClick(nil)
+        XCTAssertTrue(statusController.isPopoverShown, "performClick on button should present popover")
+        XCTAssertTrue(vm.isPopoverVisible)
+        button.performClick(nil)
+        XCTAssertFalse(statusController.isPopoverShown, "performClick again should dismiss popover")
+        XCTAssertFalse(vm.isPopoverVisible)
+
+        // 7. Verify rapid consecutive toggles (zero dropped clicks)
+        button.performClick(nil)
+        XCTAssertTrue(statusController.isPopoverShown)
+        button.performClick(nil)
+        XCTAssertFalse(statusController.isPopoverShown)
+        button.performClick(nil)
+        XCTAssertTrue(statusController.isPopoverShown)
+        button.performClick(nil)
+        XCTAssertFalse(statusController.isPopoverShown)
+
+
     }
 }

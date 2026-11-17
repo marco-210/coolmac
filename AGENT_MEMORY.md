@@ -25,6 +25,19 @@
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-18T02:18:00+08:00] @Antigravity
+- **Summary**: Thorough code review and hardening of the menu bar status icon click fix. Resolved three critical bugs in the prior attempt: (1) physical right-click failure due to `NSButton` not dispatching actions on secondary clicks, (2) transient popover race condition and debounce lockout that dropped rapid re-clicks, and (3) popover closing animation race where `isShown` remained true during fade-out, causing subsequent clicks to close instead of open. Verified with all 32 unit tests passing and repacked with `./pack.sh`.
+- **Root Causes & Deep Fixes**:
+  1. **Physical Right-Click Support via Local Event Monitor (`StatusBarController.swift`)**:
+     - `button.sendAction(on: [.leftMouseUp, .rightMouseUp])` does not trigger on physical right-click because `NSButton`/`NSControl` only tracks `leftMouseDown`/`leftMouseUp` by default.
+     - Implemented `setupMouseEventMonitor()` with `NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown])`. Any secondary click (`rightMouseDown` or Control + `leftMouseDown`) directly presents the context menu without requiring modifier keys.
+  2. **Deterministic Toggle Without Lockout (`StatusBarController.swift`)**:
+     - Removed brittle `now - lastPopoverClosedUptime < 0.25` debounce that was dropping legitimate clicks within 250ms of closing.
+     - Implemented `wasShownOnMouseDown`: when mouse down occurs on the button while the popover is already open, it records the state and closes the popover immediately. When mouse up fires, `wasShownOnMouseDown` ensures the popover stays closed rather than reopening. Rapid consecutive clicks now toggle cleanly with zero dropped inputs.
+  3. **Synchronous State Alignment (`StatusBarController.swift`)**:
+     - Set `popover.animates = false` to eliminate the ~200ms asynchronous fade-out window where AppKit's `popover.isShown` lingered as true while `viewModel.isPopoverVisible` was false.
+     - Bound `isPopoverShown` directly to `viewModel.isPopoverVisible` as the single source of truth, preventing desynchronization.
+- **Files Touched**: `Sources/MacFanController/Views/StatusBarController.swift`, `Sources/MacFanController/MacFanControllerApp.swift`, `Tests/MacFanControllerTests/FanControllerTests.swift`, `pack.sh`, `AGENT_MEMORY.md`.
 ### 🔹 [2026-11-18T01:50:00+08:00] @Antigravity
 - **Summary**: Fixed menu bar status icon click unresponsive bug where clicking the NSStatusItem button failed to present the popover. Diagnosed and resolved the root cause: an overzealous launch-time ghost window cleanup loop in `AppDelegate` that closed `NSStatusBarWindow`, plus transient popover toggle race and accessory app activation handling. Verified with automated unit test (`testStatusBarItemButtonClickAndPopoverToggle`) and repacked with `./pack.sh`.
 - **Root Causes & Fixes**:

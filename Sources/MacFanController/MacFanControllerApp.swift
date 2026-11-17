@@ -260,7 +260,10 @@ public struct MacFanControllerApp: App {
                 .onAppear {
                     for win in NSApplication.shared.windows {
                         let typeName = String(describing: type(of: win))
-                        guard !typeName.contains("StatusBar"), !typeName.contains("Popover") else { continue }
+                        guard !typeName.contains("StatusBar"),
+                              !typeName.contains("Popover"),
+                              !typeName.contains("Dashboard"),
+                              win.title != "CoolMac" else { continue }
                         if win.title == "CoolMac Settings" || (typeName.contains("SwiftUI") && win.frame.size.width <= 1.0) {
                             win.isRestorable = false
                             win.orderOut(nil)

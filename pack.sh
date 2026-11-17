@@ -53,7 +53,7 @@ if [ -d "web" ]; then
   "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
   "sha256": "${SHA256}",
   "publishedAt": "${PUBLISHED_AT}",
-  "releaseNotes": "Fixed menu bar status icon click event handling and popover presentation, eliminated NSStatusBarWindow close regression, and improved context menu positioning."
+  "releaseNotes": "Fixed menu bar icon click responsiveness, added local mouse event monitoring for instant popover toggle and native right-click context menu, eliminated transient popover race condition and NSStatusBarWindow closure."
 }
 EOF
 fi
