@@ -62,3 +62,57 @@ echo "App: $(pwd)/CoolMac.app"
 echo "DMG: $(pwd)/CoolMac.dmg"
 echo "Version: v${VERSION} (Build ${BUILD})"
 echo "SHA-256: ${SHA256}"
+
+if [ -d "web" ] && [ "${SKIP_WEB_SYNC:-0}" != "1" ]; then
+  echo "=== Deploying to Website (coolmac.pages.dev) ==="
+  if command -v bunx >/dev/null 2>&1; then
+    bunx wrangler pages deploy web --project-name=coolmac --branch=main
+  elif command -v npx >/dev/null 2>&1; then
+    npx -y wrangler pages deploy web --project-name=coolmac --branch=main
+  else
+    echo "⚠️ Warning: neither bunx nor npx found; skipping live web deployment."
+  fi
+fi
+
+if [ "${SKIP_GITHUB_SYNC:-0}" != "1" ]; then
+  echo "=== Syncing Code to GitHub (origin main) ==="
+  if command -v git >/dev/null 2>&1 && [ -d ".git" ]; then
+    if [ -z "$(git config --get user.email || true)" ]; then
+      git config user.name "marco"
+      git config user.email "181680905+marco-crypto-debug@users.noreply.github.com"
+    fi
+
+    git add -A
+
+    if ! git diff --cached --quiet; then
+      COMMIT_MSG="chore(release): repack CoolMac v${VERSION} (Build ${BUILD})"
+      git commit -m "$COMMIT_MSG"
+      echo "✅ Committed: $COMMIT_MSG"
+    else
+      echo "ℹ️ Working tree clean; no code changes to commit."
+    fi
+
+    git push origin main
+    echo "✅ Pushed to GitHub origin main."
+  fi
+
+  if command -v gh >/dev/null 2>&1; then
+    echo "=== Syncing Release & Visibility to GitHub ==="
+    gh repo edit marco-crypto-debug/coolmac --visibility public 2>/dev/null || true
+
+    TAG="v${VERSION}"
+    if gh release view "$TAG" >/dev/null 2>&1; then
+      echo "Updating release asset for $TAG..."
+      gh release upload "$TAG" CoolMac.dmg --clobber
+      echo "✅ Updated GitHub release asset for $TAG."
+    else
+      echo "Creating new release $TAG..."
+      gh release create "$TAG" CoolMac.dmg \
+        --title "CoolMac v${VERSION} (Build ${BUILD})" \
+        --notes "CoolMac v${VERSION} (Build ${BUILD}) production release."
+      echo "✅ Created GitHub release $TAG."
+    fi
+  fi
+fi
+
+echo "=== All Sync Pipelines Finished Successfully ==="

@@ -1,14 +1,14 @@
 # 🧠 Project Agent Memory: coolmac
 
 > **專案名稱 Project**: `coolmac`
-> **最後更新時間 Last Updated**: `2026-11-14 15:43:00 +0800`
-> **適用 Agents**: OpenCode, Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity
+> **最後更新時間 Last Updated**: `2026-11-18 00:37:00 +0800`
+> **適用 Agents**: OpenCode, Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, OmO
 
 ---
 
 
 # 🎯 coolmac 專案 Agent 開工核心準則 (coolmac Agent Directive)
-> ⚠️ **所有 Agent (OpenCode / Claude / Cursor / Windsurf / Antigravity) 必讀核心約束：**
+> ⚠️ **所有 Agent (OpenCode / Claude / Cursor / Windsurf / Antigravity / OmO) 必讀核心約束：**
 > 1. **每次開工前，優先從 AGENT_MEMORY.md 與 shared memory 搜尋本專案相關**：
 >    - 🏛 **架構約束** (專案結構邊界、技術棧規範、依賴與約定)
 >    - 🛠 **工作規範** (型別檢查、代碼風格、測試驗證規範)
@@ -17,11 +17,29 @@
 >    - 自動寫入專案記憶庫 / `AGENT_MEMORY.md`，標記來源 Agent。
 > 3. **長期高價值原則**：
 >    - 不要記瑣碎對話，只存長期有用知識。
+> 4. **自動同步至 GitHub 與網站 (Auto-Sync to GitHub & Website)**：
+>    - 每次修改完程式碼並重新打包時，必須執行 `./pack.sh`。
+>    - `pack.sh` 會自動完成 Swift Release 建置與本地簽署、打包 `CoolMac.dmg`、同步 `web/`、部署至 Cloudflare Pages (`https://coolmac.pages.dev`)、自動 commit & push 至公開 GitHub 倉庫 (`https://github.com/marco-crypto-debug/coolmac`)，並建立或更新 GitHub Release 附件。
 
 ---
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-18T00:37:00+08:00] @OmO
+- **Summary**: Published `coolmac` to public GitHub repository (`https://github.com/marco-crypto-debug/coolmac`), uploaded production release `v1.3.2` with `CoolMac.dmg`, and updated `pack.sh` to fully automate Cloudflare Pages deployment and GitHub sync upon every repack.
+- **Architecture & Key Decisions**:
+  1. **Public GitHub Repository Setup & Email Privacy Handling**:
+     - Initialized git tracking with optimized `.gitignore` (ignoring `.build/`, `CoolMac.app/`, `.dmg_stage/`, `*.dmg`, and marketing `*.mp4` while tracking source code, resources, and web assets).
+     - Configured user email with GitHub noreply identity `181680905+marco-crypto-debug@users.noreply.github.com` to prevent push rejections by GitHub email privacy guard (`GH007`).
+     - Created and published `marco-crypto-debug/coolmac` as a public repository on GitHub and created GitHub Release `v1.3.2` hosting `CoolMac.dmg`.
+  2. **Automated Repack, Web Deploy & GitHub Sync Pipeline (`pack.sh`)**:
+     - Extended `pack.sh` with automated Cloudflare Pages deployment (`bunx wrangler pages deploy web --project-name=coolmac --branch=main`), guaranteeing live website updates on `https://coolmac.pages.dev`.
+     - Integrated automated git stage, commit, and push (`origin main`) as well as `gh repo edit --visibility public` and `gh release upload/create` for seamless binary and code synchronization.
+  3. **Documentation & Agent Directive Sync (`README.md`, `CLAUDE.md`, `AGENT_MEMORY.md`)**:
+     - Revamped `README.md` to reflect `CoolMac` branding with live status badges, website link, and direct DMG download.
+     - Documented the mandatory auto-sync directive across all agent configuration files.
+- **Files Touched**: `pack.sh`, `.gitignore`, `README.md`, `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, `.opencode/rules/agent_memory.md`, `.cursor/rules/agent-memory.mdc`, `AGENT_MEMORY.md`.
+
 ### 🔹 [2026-11-14T15:43:00+08:00] @Antigravity
 - **Summary**: Completely removed all SMC battery charge-override functions (`Limit` / `Charge Limiter`, `Top Up`, `Drain` / `Auto-Drain` / `Safe Discharge`, `Sailing Mode`, `35°C Heat Protection`, `"What's going on?"`, and `set-charge` / `reset-charge` SMC writes) across both the native macOS Swift app (`CoolMac` `v1.3.2` `Build 11`, `CoolMac.dmg`) and the `web/` landing page + interactive browser simulator, and fixed the real-hardware `IOPowerSources` vs live AppleSMC `B0AC` lag (`28/28` Swift tests passing, `0` non-advisory Impeccable warnings, `225/225` `en` ↔ `zh-Hant` i18n keys verified).
 - **Root Causes & Fixes**:
@@ -193,6 +211,9 @@
   - 嚴禁靜默吞噬 write 錯誤；必須回傳給 ViewModel 並提示使用者進行授權。
 - **測試驗證**:
   - 每次修改後執行 `swift test` 與 `swift run MacFanController --verify` 確保無破壞性變更。
+- **打包與發布自動化約定**:
+  - 任何程式碼修改或新版本發布完成驗證後，必須執行 `./pack.sh`。
+  - `./pack.sh` 會自動重新建置 release 二進位檔、打包 `CoolMac.dmg`、更新 `web/`、部署至 Cloudflare Pages (`https://coolmac.pages.dev`)、commit/push 原始碼至公開 GitHub 倉庫 (`https://github.com/marco-crypto-debug/coolmac`)，並同步 GitHub Release 附件。禁止私自跳過此流程以防線上網站與代碼庫版本脫節。
 <!-- PROCEDURAL_END -->
 
 ---
