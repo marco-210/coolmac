@@ -25,6 +25,23 @@
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-18T00:50:00+08:00] @Antigravity
+- **Summary**: Implemented 5.0s closed-UI background telemetry polling ("3. 5 sec"), fixed the ghost dashboard window auto-launch leak, added window occlusion & display sleep awareness (`NSWorkspace.screensDidSleepNotification` / `screensDidWakeNotification`), bumped version to `v1.3.3` Build `12`, and successfully rebuilt `CoolMac.app` & `CoolMac.dmg` with all 30 unit tests passing.
+- **Root Causes & Fixes**:
+  1. **Ghost Dashboard Auto-Launch Leak Eliminated (`MacFanControllerApp.swift`, `StatusBarController.swift`)**:
+     - Removed `Settings { DashboardView(...) }` from `MacFanControllerApp.body` which was unconditionally instantiating and mounting the 900×678 Dashboard SwiftUI hierarchy at app launch (causing 1.2 W background drain). Replaced with inert `Settings { EmptyView().frame(width: 0, height: 0) }` that immediately closes and redirects to AppKit `openDashboardWindow(section: .menuBar)` if triggered.
+     - Added standard `Settings…` (`⌘,`) and `Open Dashboard…` (`⌘D`) to the AppKit main menu targeting `dashboardWindowController?.show(section:)`.
+     - Set `win.isRestorable = false` in `DashboardWindowController.makeWindow()` so AppKit never restores ghost windows across app restarts.
+  2. **Window Occlusion & Display Sleep Awareness (`StatusBarController.swift`, `FanSpinnerView.swift`, `FanViewModel.swift`)**:
+     - Added `NSWindow.didChangeOcclusionStateNotification` observer and `windowDidChangeOcclusionState(_:)` in `DashboardWindowController` so when the Dashboard window is occluded (covered by full-screen apps or other windows), `FanViewModel.shared.setDashboardVisible(false)` is immediately enforced.
+     - Updated `FanSpinnerView` and `SpinningFanGlyphView` to immediately pause `TimelineView` rotation animation when the window is occluded, hidden (`!isDashboardVisible` / `!isAnyUIVisible`), or when display sleeps.
+     - Added `NSWorkspace.screensDidSleepNotification` and `screensDidWakeNotification` observers in `FanViewModel` and `StatusBarController` to pause telemetry timers and menu-bar fan blade rotation during screen sleep, and smoothly resume upon screen wake.
+  3. **Telemetry Polling Interval (5.0s Background) (`FanViewModel.swift`)**:
+     - Updated closed-UI background polling interval to 5.0s (as requested by user "5 sec"). When UI is open (popover or dashboard), responsive 2.0s interval is preserved. When closed, non-essential thermal sensor polling is skipped while 95°C safety watchdog and manual overrides remain fully operational.
+  4. **Packaging, Release & GitHub Sync (`pack.sh`, `CoolMac.dmg`, `web/version.json`, `web/*`)**:
+     - Bumped version to `v1.3.3` Build `12` across `Resources/Info.plist`, `AutoUpdateService.swift`, `MenuBarPopupView.swift`, `web/version.json`, `web/index.html`, and `web/app.js`.
+     - Executed `./pack.sh` to compile release binaries, codesign bundle, package `CoolMac.dmg` (SHA-256 `3e2737ead983bb5b20b94a05f41ea0249d91d89bf680e34666ef52bcaa9d308e`), deploy live to Cloudflare Pages (`https://coolmac.pages.dev`), push to GitHub `origin main`, and create GitHub release `v1.3.3`.
+- **Files Touched**: `Sources/MacFanController/MacFanControllerApp.swift`, `Sources/MacFanController/Views/StatusBarController.swift`, `Sources/MacFanController/ViewModel/FanViewModel.swift`, `Sources/MacFanController/Views/Components/FanSpinnerView.swift`, `Sources/MacFanController/Services/AutoUpdateService.swift`, `Sources/MacFanController/Views/MenuBarPopupView.swift`, `Resources/Info.plist`, `Tests/MacFanControllerTests/FanControllerTests.swift`, `pack.sh`, `web/version.json`, `web/index.html`, `web/app.js`, `AGENT_MEMORY.md`.
 ### 🔹 [2026-11-18T00:37:00+08:00] @OmO
 - **Summary**: Published `coolmac` to public GitHub repository (`https://github.com/marco-crypto-debug/coolmac`), uploaded production release `v1.3.2` with `CoolMac.dmg`, and updated `pack.sh` to fully automate Cloudflare Pages deployment and GitHub sync upon every repack.
 - **Architecture & Key Decisions**:
