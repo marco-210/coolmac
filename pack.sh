@@ -66,9 +66,9 @@ echo "SHA-256: ${SHA256}"
 if [ -d "web" ] && [ "${SKIP_WEB_SYNC:-0}" != "1" ]; then
   echo "=== Deploying to Website (coolmac.pages.dev) ==="
   if command -v bunx >/dev/null 2>&1; then
-    bunx wrangler pages deploy web --project-name=coolmac --branch=main
+    bunx wrangler pages deploy web --project-name=coolmac --branch=main --commit-dirty=true
   elif command -v npx >/dev/null 2>&1; then
-    npx -y wrangler pages deploy web --project-name=coolmac --branch=main
+    npx -y wrangler pages deploy web --project-name=coolmac --branch=main --commit-dirty=true
   else
     echo "⚠️ Warning: neither bunx nor npx found; skipping live web deployment."
   fi
