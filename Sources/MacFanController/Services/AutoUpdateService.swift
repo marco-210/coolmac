@@ -122,7 +122,7 @@ public final class AutoUpdateService {
            !short.isEmpty {
             return short
         }
-        return "1.3.2"
+        return "1.3.3"
     }
 
     public var currentBuildNumber: Int {
@@ -131,7 +131,7 @@ public final class AutoUpdateService {
            let num = Int(raw) {
             return num
         }
-        return 11
+        return 12
     }
 
     public var feedURL: URL {

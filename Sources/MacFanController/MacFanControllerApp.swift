@@ -46,6 +46,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(
             withTitle: "Open Dashboard…",
             action: #selector(handleMenuOpenDashboard),
+            keyEquivalent: "d"
+        ).target = self
+        appMenu.addItem(
+            withTitle: "Settings…",
+            action: #selector(handleMenuOpenSettings),
             keyEquivalent: ","
         ).target = self
         appMenu.addItem(
@@ -90,7 +95,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleMenuOpenDashboard() {
-        dashboardWindowController?.show()
+        dashboardWindowController?.show(section: .cooling)
+    }
+
+    @objc private func handleMenuOpenSettings() {
+        dashboardWindowController?.show(section: .menuBar)
     }
 
     @objc private func handleMenuCheckForUpdates() {
@@ -222,12 +231,11 @@ public struct MacFanControllerApp: App {
 
     public var body: some Scene {
         Settings {
-            DashboardView(viewModel: FanViewModel.shared)
+            EmptyView()
+                .frame(width: 0, height: 0)
                 .onAppear {
-                    FanViewModel.shared.setDashboardVisible(true)
-                }
-                .onDisappear {
-                    FanViewModel.shared.setDashboardVisible(false)
+                    NSApplication.shared.keyWindow?.close()
+                    (NSApplication.shared.delegate as? AppDelegate)?.openDashboardWindow(section: .menuBar)
                 }
         }
     }

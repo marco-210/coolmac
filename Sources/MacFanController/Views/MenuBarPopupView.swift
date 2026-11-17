@@ -44,7 +44,7 @@ public struct MenuBarPopupView: View {
            let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             return "v\(short)"
         }
-        return "v1.3.2"
+        return "v1.3.3"
     }
 
     private var updater: AutoUpdateService {

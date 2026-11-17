@@ -966,4 +966,72 @@ final class FanControllerTests: XCTestCase {
         XCTAssertFalse(reconciledDischarging.isCharging)
         XCTAssertEqual(reconciledDischarging.chargeTime, .unavailable)
     }
+
+    @MainActor
+    func testTelemetryPollingIntervalAndScreenSleepSuspension() {
+        let suiteName = "com.coolmac.tests.telemetry.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+
+        // 1. When UI is closed, desired polling interval MUST be 5.0s
+        vm.setPopoverVisible(false)
+        vm.setDashboardVisible(false)
+        XCTAssertFalse(vm.isAnyUIVisible)
+        XCTAssertEqual(vm.desiredPollInterval, 5.0, accuracy: 0.001)
+
+        // 2. When Popover is visible, polling interval MUST be 2.0s
+        vm.setPopoverVisible(true)
+        XCTAssertTrue(vm.isAnyUIVisible)
+        XCTAssertEqual(vm.desiredPollInterval, 2.0, accuracy: 0.001)
+        vm.setPopoverVisible(false)
+
+        // 3. When Dashboard is visible, polling interval MUST be 2.0s
+        vm.setDashboardVisible(true)
+        XCTAssertTrue(vm.isAnyUIVisible)
+        XCTAssertEqual(vm.desiredPollInterval, 2.0, accuracy: 0.001)
+        vm.setDashboardVisible(false)
+
+        // 4. Test Display Sleep suspension
+        vm.startTelemetry()
+        XCTAssertFalse(vm.isScreenSleeping)
+
+        // Post screensDidSleepNotification
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        XCTAssertTrue(vm.isScreenSleeping)
+
+        // Post screensDidWakeNotification
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        XCTAssertFalse(vm.isScreenSleeping)
+    }
+
+    @MainActor
+    func testDashboardOcclusionHandlingAndNonRestorableWindow() {
+        let suiteName = "com.coolmac.tests.dashboard.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+
+        let controller = DashboardWindowController(viewModel: vm)
+        controller.show(section: .menuBar)
+        XCTAssertEqual(vm.selectedDashboardSection, .menuBar)
+        XCTAssertTrue(vm.isDashboardVisible)
+
+        // Test window occlusion notification updates visibility
+        // Miniaturize sets dashboard visible to false
+        controller.windowDidMiniaturize(Notification(name: NSWindow.didMiniaturizeNotification))
+        XCTAssertFalse(vm.isDashboardVisible)
+
+        // Deminiaturize restores
+        controller.windowDidDeminiaturize(Notification(name: NSWindow.didDeminiaturizeNotification))
+        XCTAssertTrue(vm.isDashboardVisible)
+
+        // Close window sets visible to false
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        XCTAssertFalse(vm.isDashboardVisible)
+    }
 }

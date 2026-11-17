@@ -52,7 +52,7 @@ if [ -d "web" ]; then
   "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
   "sha256": "${SHA256}",
   "publishedAt": "${PUBLISHED_AT}",
-  "releaseNotes": "Removed battery Charge Limiter, Sailing, Top Up, and Drain overrides for conflict-free native macOS charging, and reconciled live AppleSMC battery wattage with IOPowerSources status."
+  "releaseNotes": "Optimized closed-UI telemetry polling to 5.0 seconds, fixed ghost dashboard auto-launch leak, and added display sleep & window occlusion awareness for near-zero background energy consumption."
 }
 EOF
 fi

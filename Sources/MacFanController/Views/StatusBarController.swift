@@ -19,8 +19,8 @@ public final class DashboardWindowController: NSObject, NSWindowDelegate {
 
     public func show(section: DashboardSection? = nil) {
         // Strictly preserve .accessory policy so no Dock icon ever appears
-        if NSApp.activationPolicy() != .accessory {
-            NSApp.setActivationPolicy(.accessory)
+        if NSApplication.shared.activationPolicy() != .accessory {
+            NSApplication.shared.setActivationPolicy(.accessory)
         }
 
         if let section {
@@ -40,7 +40,7 @@ public final class DashboardWindowController: NSObject, NSWindowDelegate {
         }
 
         viewModel.setDashboardVisible(true)
-        NSApp.activate()
+        NSApplication.shared.activate()
         win.makeKeyAndOrderFront(nil)
         win.orderFrontRegardless()
     }
@@ -67,10 +67,23 @@ public final class DashboardWindowController: NSObject, NSWindowDelegate {
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = false
         win.isReleasedWhenClosed = false
+        win.isRestorable = false
         win.minSize = NSSize(width: 880, height: 650)
         win.delegate = self
         win.center()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWindowOcclusionChange(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification,
+            object: win
+        )
+
         return win
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     public func windowWillClose(_ notification: Notification) {
@@ -89,6 +102,16 @@ public final class DashboardWindowController: NSObject, NSWindowDelegate {
 
     public func windowDidDeminiaturize(_ notification: Notification) {
         viewModel.setDashboardVisible(true)
+    }
+
+    public func windowDidChangeOcclusionState(_ notification: Notification) {
+        handleWindowOcclusionChange(notification)
+    }
+
+    @objc private func handleWindowOcclusionChange(_ notification: Notification) {
+        guard let win = (notification.object as? NSWindow) ?? window else { return }
+        let isVisibleAndUnoccluded = win.isVisible && win.occlusionState.contains(.visible)
+        viewModel.setDashboardVisible(isVisibleAndUnoccluded)
     }
 }
 
@@ -112,6 +135,9 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private var lastPresentedState: MenuBarButtonPresentationState?
     private var appResignObserver: NSObjectProtocol?
+    private var screenSleepObserver: NSObjectProtocol?
+    private var screenWakeObserver: NSObjectProtocol?
+    private var isScreenSleeping = false
     private var isObserving = true
 
     private var fanSpinTimer: Timer?
@@ -136,6 +162,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.delegate = self
 
         configureStatusButton()
+        setupScreenSleepObservers()
         observeAndRenderMenuBarButton()
     }
 
@@ -143,6 +170,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         isObserving = false
         stopFanSpinTimer()
         removeAppResignObserver()
+        removeScreenSleepObservers()
         popover.contentViewController = nil
         NSStatusBar.system.removeStatusItem(statusItem)
     }
@@ -236,7 +264,48 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         }
     }
 
+    private func setupScreenSleepObservers() {
+        screenSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.isScreenSleeping = true
+                self.stopFanSpinTimer()
+            }
+        }
+
+        screenWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.isScreenSleeping = false
+                self.observeAndRenderMenuBarButton()
+            }
+        }
+    }
+
+    private func removeScreenSleepObservers() {
+        if let observer = screenSleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            screenSleepObserver = nil
+        }
+        if let observer = screenWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            screenWakeObserver = nil
+        }
+    }
+
     private func updateFanSpinTimer(degreesPerSecond: Double) {
+        guard !isScreenSleeping else {
+            stopFanSpinTimer()
+            return
+        }
         currentSpinDegreesPerSecond = max(0.0, degreesPerSecond)
         guard currentSpinDegreesPerSecond > 0.0 else {
             stopFanSpinTimer()
@@ -337,8 +406,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
-        if let event = NSApp.currentEvent,
-           event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {
+        if let event = NSApplication.shared.currentEvent,
+            event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {
             presentContextMenu(from: sender)
             return
         }
@@ -372,7 +441,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController = hosting
 
         viewModel.setPopoverVisible(true)
-        NSApp.activate()
+        NSApplication.shared.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         installAppResignObserver()
     }

@@ -1,8 +1,8 @@
 {
-  "version": "1.3.2",
-  "build": 11,
+  "version": "1.3.3",
+  "build": 12,
   "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
-  "sha256": "6f99ccefa95b68ede98143bca97a9a6c1c678a0805d07922092ed8704da2b424",
-  "publishedAt": "2026-11-17T16:38:46Z",
-  "releaseNotes": "Removed battery Charge Limiter, Sailing, Top Up, and Drain overrides for conflict-free native macOS charging, and reconciled live AppleSMC battery wattage with IOPowerSources status."
+  "sha256": "3e2737ead983bb5b20b94a05f41ea0249d91d89bf680e34666ef52bcaa9d308e",
+  "publishedAt": "2026-11-17T16:50:50Z",
+  "releaseNotes": "Optimized closed-UI telemetry polling to 5.0 seconds, fixed ghost dashboard auto-launch leak, and added display sleep & window occlusion awareness for near-zero background energy consumption."
 }

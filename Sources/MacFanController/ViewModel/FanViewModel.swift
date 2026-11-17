@@ -84,12 +84,15 @@ public final class FanViewModel: @unchecked Sendable {
     public private(set) var isPopoverVisible: Bool = false
     public private(set) var isPopoverShowingBatteryDetails: Bool = false
     public private(set) var isDashboardVisible: Bool = false
+    public private(set) var isScreenSleeping: Bool = false
 
     private var timer: Timer?
     private var scheduledInterval: TimeInterval = 0
     private var isTelemetryActive: Bool = false
     private var terminationObserver: NSObjectProtocol?
     private var powerStateObserver: NSObjectProtocol?
+    private var screenSleepObserver: NSObjectProtocol?
+    private var screenWakeObserver: NSObjectProtocol?
     private var hasHandledTermination: Bool = false
     private var lastTickTime: Date = Date()
     private var latestSnapshot: TelemetrySnapshot?
@@ -127,6 +130,14 @@ public final class FanViewModel: @unchecked Sendable {
         if let observer = powerStateObserver {
             NotificationCenter.default.removeObserver(observer)
             powerStateObserver = nil
+        }
+        if let observer = screenSleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            screenSleepObserver = nil
+        }
+        if let observer = screenWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            screenWakeObserver = nil
         }
     }
 
@@ -514,25 +525,15 @@ public final class FanViewModel: @unchecked Sendable {
         (isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive
     }
 
-    private var desiredPollInterval: TimeInterval {
+    internal var desiredPollInterval: TimeInterval {
         if isAnyUIVisible {
             return 2.0
         }
-        let needsLiveMenuBarMetrics = menuBarSettings.showCPUTemp
-            || menuBarSettings.showGPUTemp
-            || menuBarSettings.showRPM
-            || menuBarSettings.showPowerWatts
-            || (menuBarSettings.iconStyle == .trioRing && menuBarSettings.trioCenterSlot == .powerWatts)
-        if activeSelection == .builtin(.auto)
-            && !needsLiveMenuBarMetrics
-            && !isSimulatedMode {
-            return 6.0
-        }
-        return 3.5
+        return 5.0
     }
 
     private func rescheduleTimerIfNeeded() {
-        guard isTelemetryActive else { return }
+        guard isTelemetryActive, !isScreenSleeping else { return }
         let targetInterval = desiredPollInterval
         guard abs(targetInterval - scheduledInterval) > 0.05 || timer == nil else { return }
         scheduledInterval = targetInterval
@@ -598,6 +599,38 @@ public final class FanViewModel: @unchecked Sendable {
             guard let self = self, !self.isSimulatedMode else { return }
             self.batteryState.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
+
+        screenSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.isScreenSleeping = true
+            self.pauseTelemetryForSleep()
+        }
+
+        screenWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.isScreenSleeping = false
+            self.resumeTelemetryAfterWake()
+        }
+    }
+
+    private func pauseTelemetryForSleep() {
+        timer?.invalidate()
+        timer = nil
+        scheduledInterval = 0
+    }
+
+    private func resumeTelemetryAfterWake() {
+        guard isTelemetryActive else { return }
+        pollTelemetry(forceFull: isAnyUIVisible)
+        rescheduleTimerIfNeeded()
     }
 
     public func handleTermination() {

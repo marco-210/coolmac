@@ -68,7 +68,10 @@ public struct SpinningFanGlyphView: View {
 
     public var body: some View {
         let degPerSec = FanSpinPhysics.degreesPerSecond(rpm: rpm, minRPM: minRPM, maxRPM: maxRPM)
-        let isPaused = degPerSec <= 0.0 || controlActiveState == .inactive
+        let isPaused = degPerSec <= 0.0
+            || controlActiveState == .inactive
+            || !FanViewModel.shared.isAnyUIVisible
+            || FanViewModel.shared.isScreenSleeping
         let frameInterval = degPerSec < 160.0 ? (1.0 / 15.0) : (1.0 / 24.0)
 
         TimelineView(.animation(minimumInterval: frameInterval, paused: isPaused)) { context in
@@ -112,7 +115,10 @@ public struct FanSpinnerView: View {
     public var body: some View {
         let normalizedSpeed = FanSpinPhysics.normalizedSpeed(rpm: rpm, minRPM: minRPM, maxRPM: maxRPM)
         let degPerSec = FanSpinPhysics.degreesPerSecond(rpm: rpm, minRPM: minRPM, maxRPM: maxRPM)
-        let isPaused = degPerSec <= 0.0 || controlActiveState == .inactive
+        let isPaused = degPerSec <= 0.0
+            || controlActiveState == .inactive
+            || !FanViewModel.shared.isDashboardVisible
+            || FanViewModel.shared.isScreenSleeping
         let frameInterval = degPerSec < 160.0 ? (1.0 / 15.0) : (1.0 / 24.0)
 
         TimelineView(.animation(minimumInterval: frameInterval, paused: isPaused)) { context in
