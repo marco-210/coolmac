@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+
+# Xcode / Swift build artifacts
+.build/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+.swiftpm/
+xcuserdata/
+
+# App bundles and DMG artifacts
+CoolMac.app/
+MacFanController.app/
+.dmg_stage/
+*.dmg
+
+# Marketing video media
+*.mp4
+
+# Cloudflare Wrangler local cache
+.wrangler/

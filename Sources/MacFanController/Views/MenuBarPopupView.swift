@@ -1,0 +1,1077 @@
+import SwiftUI
+import AppKit
+
+public struct MenuBarPopupView: View {
+    public enum PopoverRoute: Equatable, Sendable {
+        case summary
+        case batteryDetails
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Bindable public var viewModel: FanViewModel
+    public var onOpenDashboard: () -> Void
+    public var onDismissPopover: () -> Void
+    public var showsStandaloneBackground: Bool
+
+    @State private var route: PopoverRoute
+    @State private var isBatteryHeaderHovered = false
+    @State private var isCoolingHeaderHovered = false
+    @State private var isGearHovered = false
+    @State private var isMenuHovered = false
+    @State private var isInfoHovered = false
+    @State private var showTelemetryInfoPopover = false
+
+    public init(
+        viewModel: FanViewModel,
+        initialRoute: PopoverRoute = .summary,
+        showsStandaloneBackground: Bool = false,
+        onDismissPopover: @escaping () -> Void = {},
+        onOpenDashboard: @escaping () -> Void
+    ) {
+        self.viewModel = viewModel
+        self._route = State(initialValue: initialRoute)
+        self.showsStandaloneBackground = showsStandaloneBackground
+        self.onDismissPopover = onDismissPopover
+        self.onOpenDashboard = onOpenDashboard
+    }
+
+    private var averageRPM: Float {
+        viewModel.averageRPM
+    }
+
+    private var appVersionText: String {
+        if Bundle.main.bundleIdentifier == "com.coolmac.MacFanController",
+           let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            return "v\(short)"
+        }
+        return "v1.3.2"
+    }
+
+    private var updater: AutoUpdateService {
+        AutoUpdateService.shared
+    }
+
+    private var batteryAccentColor: Color {
+        switch viewModel.batteryState.tintRole {
+        case .positive: return .green
+        case .caution: return .orange
+        case .critical: return .red
+        case .primary: return .primary
+        case .secondary: return .secondary
+        }
+    }
+
+    public var body: some View {
+        Group {
+            switch route {
+            case .summary:
+                summaryPage
+            case .batteryDetails:
+                batteryDetailsPage
+            }
+        }
+        .padding(14)
+        .frame(width: 332)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            if showsStandaloneBackground {
+                VisualEffectView(material: .popover, blendingMode: .behindWindow)
+            }
+        }
+    }
+
+    // MARK: - Route 1: Summary View
+
+    private var summaryPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            batterySummaryModule
+
+            Divider()
+                .opacity(0.45)
+
+            coolingSummaryHeader
+
+            if viewModel.isSafetyTripped {
+                safetyAlertPill
+            }
+
+            if !viewModel.isSimulatedMode
+                && !viewModel.isAuthorized
+                && (viewModel.hardwareFanCount > 0 && viewModel.isManualOrCurveOverride) {
+                authorizationPill
+            }
+
+            if let err = viewModel.lastErrorMessage {
+                errorAlertPill(message: err)
+            }
+
+            if let manifest = updater.availableManifest {
+                updateAvailablePill(manifest: manifest)
+            }
+
+            presetsGridSection
+
+            if !viewModel.fans.isEmpty {
+                quickManualSliderSection
+            }
+
+            powerSourceAutomationSection
+
+            Divider()
+                .opacity(0.45)
+
+            popoverFooter
+        }
+    }
+
+    private var batterySummaryModule: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Button {
+                route = .batteryDetails
+                viewModel.setPopoverBatteryDetailsVisible(true)
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(
+                                viewModel.batteryState.isCharging
+                                    ? Color.green.opacity(0.16)
+                                    : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+                            )
+                            .frame(width: 32, height: 32)
+
+                        Image(systemName: viewModel.batteryState.symbolName)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(batteryAccentColor)
+                    }
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(spacing: 6) {
+                            Text(viewModel.batteryState.summaryTitle(systemWatts: viewModel.powerTelemetry.systemWatts))
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.primary)
+
+                            if let maxCap = viewModel.batteryHealth.displayMaximumCapacityPercent, maxCap < 100 {
+                                Text("\(maxCap)% Health")
+                                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.primary.opacity(0.07), in: Capsule())
+                            }
+                        }
+
+                        Text(viewModel.batteryState.summarySubtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isBatteryHeaderHovered ? Color.primary.opacity(0.07) : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .onHover { isBatteryHeaderHovered = $0 }
+            .help("Inspect real-time power flow, adapter details, and battery health")
+
+            PowerInfoBarView(state: viewModel.powerInfoBarState)
+
+            lowPowerModeQuickButton
+        }
+    }
+
+    private var lowPowerModeQuickButton: some View {
+        let isOn = viewModel.batteryState.isLowPowerMode
+        return Button {
+            viewModel.toggleLowPowerMode()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isOn ? "battery.100percent.circle.fill" : "leaf.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(isOn ? Color.black.opacity(0.88) : Color.yellow)
+
+                Text("Low Power Mode")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isOn ? Color.black.opacity(0.88) : Color.primary)
+
+                Spacer()
+
+                if viewModel.isTogglingLowPowerMode {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Text(isOn ? "On" : "Off")
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(isOn ? Color.black.opacity(0.88) : Color.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(isOn ? Color.black.opacity(0.14) : Color.primary.opacity(0.08))
+                        )
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isOn
+                            ? Color(red: 1.0, green: 0.80, blue: 0.16)
+                            : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isOn ? Color.orange.opacity(0.45) : Color.primary.opacity(0.08),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(viewModel.isTogglingLowPowerMode)
+        .help(isOn ? "Disable macOS Low Power Mode" : "Enable macOS Low Power Mode to reduce energy usage")
+    }
+
+    private var coolingSummaryHeader: some View {
+        let isZeroStop = viewModel.isManualZeroStopActive
+        let coolingTint: Color = isZeroStop ? .orange : (viewModel.isManualOrCurveOverride ? .teal : .blue)
+        let activeModeTitle = viewModel.displayTitle(for: viewModel.activeSelection)
+        return HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(coolingTint.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                    .frame(width: 32, height: 32)
+
+                SpinningFanGlyphView(
+                    rpm: isZeroStop ? 0 : viewModel.averageRPM,
+                    minRPM: viewModel.averageMinRPM,
+                    maxRPM: viewModel.averageMaxRPM,
+                    pointSize: 14.5,
+                    color: coolingTint
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 6) {
+                    Text(
+                        isZeroStop
+                            ? "Cooling · OFF (0 RPM)"
+                            : "\(activeModeTitle) · \(viewModel.averageFanPercentage)%"
+                    )
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(isZeroStop ? .orange : .primary)
+                        .lineLimit(1)
+
+                    if viewModel.isSimulatedMode {
+                        Text("Sim")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.orange.opacity(0.16), in: Capsule())
+                    }
+                }
+
+                HStack(spacing: 5) {
+                    if isZeroStop && averageRPM > 100 {
+                        Text("0 RPM target (\(Int(round(averageRPM)).formatted()) spinning down)")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("\(Int(round(isZeroStop ? 0 : averageRPM)).formatted()) RPM")
+                    }
+                    Text("·")
+                    Text("CPU \(Int(round(viewModel.cpuTemperature)))°C")
+                        .foregroundStyle(viewModel.cpuTemperature > 78 ? .orange : .secondary)
+                    Text("·")
+                    Text("GPU \(Int(round(viewModel.gpuTemperature)))°C")
+                }
+                .font(.system(size: 11.5, weight: .regular, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                openDashboard(section: .cooling)
+            } label: {
+                PanelActionGlyph(
+                    systemName: "slider.horizontal.3",
+                    size: 12.5,
+                    isHovered: isCoolingHeaderHovered
+                )
+            }
+            .buttonStyle(.plain)
+            .onHover { isCoolingHeaderHovered = $0 }
+            .help("Open Cooling & Fan Curves")
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var presetsGridSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(BuiltinPresetType.allCases, id: \.self) { preset in
+                    let isSelected = (viewModel.activeSelection == .builtin(preset))
+                    Button {
+                        viewModel.selectPreset(.builtin(preset))
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: preset.iconName)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+                                .frame(width: 14)
+
+                            Text(preset.rawValue)
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6.5)
+                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(
+                                    isSelected
+                                        ? Color.accentColor
+                                        : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !viewModel.customPresets.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(viewModel.customPresets) { custom in
+                        let isSelected = (viewModel.activeSelection == .custom(custom.id))
+                        Button {
+                            viewModel.selectPreset(.custom(custom.id))
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chart.xyaxis.line")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(isSelected ? Color.white : Color.indigo)
+                                Text(custom.name)
+                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(
+                                        isSelected
+                                            ? Color.indigo
+                                            : Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.05)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Delete Preset", role: .destructive) {
+                                viewModel.deleteCustomPreset(id: custom.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var quickManualSliderSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let firstFan = viewModel.fans.first {
+                let detentBound = viewModel.detentRPM(for: firstFan)
+                let maxBound = Double(max(Float(detentBound) + 100.0, firstFan.maxRPM))
+                let sliderValue = viewModel.sliderRPM(for: firstFan)
+                let isFanOff = sliderValue <= 1.0 && viewModel.activeSelection != .builtin(.auto)
+
+                HStack(spacing: 6) {
+                    Text("Manual Fan Speed")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+
+                    Spacer()
+
+                    Text(isFanOff ? "OFF · 0 RPM" : "\(Int(round(sliderValue)).formatted()) RPM")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(
+                            isFanOff
+                                ? .orange
+                                : (viewModel.activeSelection == .manualFixed ? .teal : .secondary)
+                        )
+
+                    if viewModel.activeSelection != .builtin(.auto) {
+                        Button {
+                            viewModel.selectPreset(.builtin(.auto))
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Restore System Auto fan control")
+                    }
+                }
+
+                PanelCapsuleSlider(
+                    value: Binding<Double>(
+                        get: { viewModel.sliderRPM(for: firstFan) },
+                        set: { val in
+                            viewModel.setManualRPM(fanIndex: firstFan.id, rpm: Float(val))
+                        }
+                    ),
+                    in: 0.0...maxBound,
+                    detentValue: detentBound,
+                    leadingSymbol: "fanblades.fill",
+                    tint: .teal,
+                    animateExternalChanges: viewModel.activeSelection != .manualFixed
+                )
+
+                HStack(spacing: 0) {
+                    Text("0 (Off)")
+                        .foregroundStyle(isFanOff ? .orange : .secondary)
+                    Spacer().frame(width: 18)
+                    Text("\(Int(detentBound).formatted()) RPM")
+                    Spacer(minLength: 8)
+                    Text("\(Int(maxBound).formatted()) Max")
+                }
+                .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.trailing, 2)
+            }
+        }
+    }
+
+    private var powerSourceAutomationSection: some View {
+        let autoCfg = viewModel.powerAutomation
+        let isOn = autoCfg.isEnabled
+        let acTitle = viewModel.displayTitle(for: autoCfg.pluggedInSelection)
+        let batTitle = viewModel.displayTitle(for: autoCfg.batterySelection)
+
+        return HStack(spacing: 8) {
+            Button {
+                viewModel.togglePowerAutomation()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isOn ? "bolt.badge.automatic.fill" : "bolt.badge.automatic")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isOn ? Color.white : Color.accentColor)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Plug-In Auto Mode")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isOn ? Color.white : Color.primary)
+                        Text("AC: \(acTitle) · Bat: \(batTitle)")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(isOn ? Color.white.opacity(0.86) : Color.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                Section("When Plugged In (AC Power)") {
+                    ForEach(BuiltinPresetType.allCases, id: \.self) { preset in
+                        Button {
+                            var updated = viewModel.powerAutomation
+                            updated.pluggedInSelection = .builtin(preset)
+                            updated.isEnabled = true
+                            viewModel.updatePowerAutomation(updated)
+                        } label: {
+                            HStack {
+                                Text(preset.rawValue)
+                                if autoCfg.pluggedInSelection == .builtin(preset) {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                    ForEach(viewModel.customPresets) { custom in
+                        Button {
+                            var updated = viewModel.powerAutomation
+                            updated.pluggedInSelection = .custom(custom.id)
+                            updated.isEnabled = true
+                            viewModel.updatePowerAutomation(updated)
+                        } label: {
+                            HStack {
+                                Text(custom.name)
+                                if autoCfg.pluggedInSelection == .custom(custom.id) {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("When On Battery") {
+                    ForEach(BuiltinPresetType.allCases, id: \.self) { preset in
+                        Button {
+                            var updated = viewModel.powerAutomation
+                            updated.batterySelection = .builtin(preset)
+                            updated.isEnabled = true
+                            viewModel.updatePowerAutomation(updated)
+                        } label: {
+                            HStack {
+                                Text(preset.rawValue)
+                                if autoCfg.batterySelection == .builtin(preset) {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                    ForEach(viewModel.customPresets) { custom in
+                        Button {
+                            var updated = viewModel.powerAutomation
+                            updated.batterySelection = .custom(custom.id)
+                            updated.isEnabled = true
+                            viewModel.updatePowerAutomation(updated)
+                        } label: {
+                            HStack {
+                                Text(custom.name)
+                                if autoCfg.batterySelection == .custom(custom.id) {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if viewModel.isSimulatedMode {
+                    Divider()
+                    Button {
+                        viewModel.toggleSimulatedPowerSource()
+                    } label: {
+                        Label(
+                            viewModel.batteryState.isConnectedToPower
+                                ? "Simulate Unplugging AC Adapter"
+                                : "Simulate Plugging In AC Adapter",
+                            systemImage: viewModel.batteryState.isConnectedToPower ? "powerplug.slash" : "powerplug.fill"
+                        )
+                    }
+                }
+            } label: {
+                Text(isOn ? "On" : "Off")
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(isOn ? Color.white : Color.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(isOn ? Color.white.opacity(0.22) : Color.primary.opacity(0.08))
+                    )
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6.5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    isOn
+                        ? Color.accentColor
+                        : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)
+                )
+        )
+    }
+
+    private var popoverFooter: some View {
+        HStack(spacing: 8) {
+            Button {
+                openDashboard(section: .cooling)
+            } label: {
+                HStack(spacing: 5) {
+                    PanelActionGlyph(systemName: "gearshape", size: 13, isHovered: isGearHovered)
+                    Text("Dashboard")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isGearHovered ? .primary : .secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .onHover { isGearHovered = $0 }
+            .help("Open CoolMac window")
+
+            Spacer()
+
+            Text(appVersionText)
+                .font(.system(size: 11, weight: .regular, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+
+            Menu {
+                Button {
+                    openDashboard(section: .cooling)
+                } label: {
+                    Label("Cooling & Fans…", systemImage: "fanblades.fill")
+                }
+
+                Button {
+                    openDashboard(section: .batteryPower)
+                } label: {
+                    Label("Battery & Power…", systemImage: "bolt.batteryblock.fill")
+                }
+
+                Button {
+                    openDashboard(section: .menuBar)
+                } label: {
+                    Label("Menu Bar & Icon…", systemImage: "menubar.rectangle")
+                }
+
+                Divider()
+
+                Button {
+                    viewModel.toggleSimulationMode()
+                } label: {
+                    Label(
+                        viewModel.isSimulatedMode ? "Use Real Hardware" : "Simulate Hardware",
+                        systemImage: viewModel.isSimulatedMode ? "cpu" : "wand.and.stars"
+                    )
+                }
+
+                Button {
+                    openSystemBatterySettings()
+                } label: {
+                    Label("System Battery Settings…", systemImage: "battery.100percent")
+                }
+
+                if !viewModel.isSimulatedMode && viewModel.isAuthorized && !PrivilegedSMCWriter.shared.isRunningAsRoot {
+                    Button {
+                        viewModel.revokeAuthorization()
+                    } label: {
+                        Label("Revoke Root Access (Read-Only)", systemImage: "lock.rotation")
+                    }
+                }
+
+                Divider()
+
+                Button {
+                    if let manifest = updater.availableManifest {
+                        updater.presentUpdateAvailableAlert(manifest: manifest)
+                    } else {
+                        updater.checkForUpdates(userInitiated: true)
+                    }
+                } label: {
+                    Label(
+                        updater.availableManifest.map { "Install Update (v\($0.version))…" } ?? "Check for Updates…",
+                        systemImage: "arrow.triangle.2.circlepath.circle"
+                    )
+                }
+
+                Toggle(
+                    isOn: Binding(
+                        get: { updater.automaticallyChecksForUpdates },
+                        set: { updater.automaticallyChecksForUpdates = $0 }
+                    )
+                ) {
+                    Label("Automatically Check for Updates", systemImage: "clock.arrow.2.circlepath")
+                }
+
+                Divider()
+
+                Button(role: .destructive) {
+                    NSApplication.shared.terminate(nil)
+                } label: {
+                    Label("Quit CoolMac", systemImage: "power")
+                }
+            } label: {
+                PanelActionGlyph(systemName: "ellipsis.circle", size: 14, isHovered: isMenuHovered)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .onHover { isMenuHovered = $0 }
+        }
+    }
+
+    // MARK: - Route 2: Battery & Power Details View
+
+    private var batteryDetailsBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PanelDetailRowsView(rows: buildBatteryDetailRows())
+
+            if !viewModel.topEnergyApps.isEmpty {
+                Divider()
+                    .opacity(0.35)
+                    .padding(.horizontal, 6)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("High Energy Impact")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+
+                    HighEnergyAppsListView(apps: viewModel.topEnergyApps, compact: true)
+                }
+            }
+        }
+    }
+
+    private var batteryDetailsPage: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            NavigationBackRow(
+                title: viewModel.batteryState.summaryTitle(systemWatts: viewModel.powerTelemetry.systemWatts),
+                onBack: {
+                    route = .summary
+                    viewModel.setPopoverBatteryDetailsVisible(false)
+                },
+                trailing: {
+                    Button {
+                        showTelemetryInfoPopover.toggle()
+                    } label: {
+                        PanelActionGlyph(systemName: "info.circle", size: 13, isHovered: isInfoHovered)
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isInfoHovered = $0 }
+                    .popover(isPresented: $showTelemetryInfoPopover, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Power Telemetry Sources")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Text("Reads unprivileged AppleSMC power rails (PSTR system load, PDTR adapter input, B0AV×B0AC battery rail, PDBR display backlight, D1–D4 USB-C output) combined with AppleSmartBattery and SPPowerDataType health metrics.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(12)
+                        .frame(width: 260)
+                    }
+                }
+            )
+
+            Text(viewModel.batteryState.summarySubtitle)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+
+            if let flow = viewModel.powerFlowState {
+                BatteryPowerFlowView(
+                    state: flow,
+                    sourceCardWidth: 64,
+                    branchCardWidth: 98
+                )
+                .padding(.vertical, 2)
+            } else {
+                PowerInfoBarView(state: viewModel.powerInfoBarState)
+            }
+
+            lowPowerModeQuickButton
+
+            Divider()
+                .opacity(0.45)
+
+            VerticalCapLayout(maxHeight: 520) {
+                ViewThatFits(in: .vertical) {
+                    batteryDetailsBody
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    ScrollView(.vertical, showsIndicators: true) {
+                        batteryDetailsBody
+                            .padding(.trailing, 4)
+                    }
+                    .frame(height: 520)
+                }
+            }
+
+            Divider()
+                .opacity(0.45)
+
+            HStack(spacing: 8) {
+                Button {
+                    openDashboard(section: .batteryPower)
+                } label: {
+                    Label("Power Dashboard", systemImage: "chart.xyaxis.line")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button {
+                    openSystemBatterySettings()
+                } label: {
+                    Text("Battery Settings…")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func buildBatteryDetailRows() -> [PanelDetailRowModel] {
+        var rows: [PanelDetailRowModel] = []
+        let p = viewModel.powerTelemetry
+        let h = viewModel.batteryHealth
+        let b = viewModel.batteryState
+
+        if let sys = p.systemWatts {
+            rows.append(PanelDetailRowModel(id: "sys_w", label: "System Load", value: PowerFormatters.watts(sys)))
+        }
+        if let input = p.adapterInputWatts, b.isConnectedToPower || input >= 1.0 {
+            rows.append(PanelDetailRowModel(id: "in_w", label: "Adapter Input", value: PowerFormatters.watts(input)))
+        }
+        if let signed = p.signedBatteryWatts {
+            let role: BatteryTintRole = signed > 0.25 ? .positive : (signed < -0.25 ? .caution : .secondary)
+            let prefix = signed > 0.25 ? "+" : (signed < -0.25 ? "−" : "")
+            rows.append(PanelDetailRowModel(
+                id: "bat_w",
+                label: "Battery Rail",
+                value: "\(prefix)\(PowerFormatters.watts(abs(signed)))",
+                valueTint: role
+            ))
+        }
+        if let disp = p.displayWatts, disp >= 0.05 {
+            rows.append(PanelDetailRowModel(id: "disp_w", label: "Display Backlight", value: PowerFormatters.watts(disp)))
+        }
+        if let soc = p.socPackageWatts, soc >= 0.1 {
+            rows.append(PanelDetailRowModel(id: "soc_w", label: "SoC Package", value: PowerFormatters.watts(soc)))
+        }
+        for port in p.usbPorts {
+            rows.append(PanelDetailRowModel(
+                id: "usb_\(port.channel)",
+                label: port.displayLabel,
+                value: PowerFormatters.watts(port.watts)
+            ))
+        }
+
+        if b.isConnectedToPower {
+            var adapterParts: [String] = []
+            if let rated = p.adapterRatedWatts {
+                adapterParts.append("\(rated) W")
+            }
+            if let port = p.chargingPortType {
+                adapterParts.append(port)
+            }
+            if !adapterParts.isEmpty {
+                rows.append(PanelDetailRowModel(
+                    id: "adapter_info",
+                    label: "Power Adapter",
+                    value: adapterParts.joined(separator: " · ")
+                ))
+            }
+        }
+
+        if let volts = p.batteryVolts {
+            rows.append(PanelDetailRowModel(id: "volts", label: "Pack Voltage", value: PowerFormatters.volts(volts)))
+        }
+        if let amps = p.batteryAmps {
+            rows.append(PanelDetailRowModel(id: "amps", label: "Pack Current", value: PowerFormatters.amps(amps)))
+        }
+
+        if let maxPct = h.displayMaximumCapacityPercent {
+            if let curMAh = h.maximumCapacityMAh {
+                rows.append(PanelDetailRowModel(
+                    id: "health_cap",
+                    label: "Maximum Capacity",
+                    value: "\(maxPct)% · \(curMAh.formatted()) mAh"
+                ))
+            } else {
+                rows.append(PanelDetailRowModel(id: "health_cap", label: "Maximum Capacity", value: "\(maxPct)%"))
+            }
+        }
+        if let cond = h.condition {
+            rows.append(PanelDetailRowModel(
+                id: "cond",
+                label: "Condition",
+                value: cond.rawValue,
+                valueTint: cond == .normal ? .positive : .caution
+            ))
+        }
+        if let cycles = h.cycleCount {
+            rows.append(PanelDetailRowModel(id: "cycles", label: "Cycle Count", value: "\(cycles.formatted())"))
+        }
+        if let temp = h.temperatureCelsius {
+            rows.append(PanelDetailRowModel(id: "bat_temp", label: "Battery Temp", value: PowerFormatters.temperature(temp)))
+        }
+        rows.append(PanelDetailRowModel(
+            id: "uptime",
+            label: "System Uptime",
+            value: PowerDurationFormatter.uptime(seconds: h.uptimeSeconds)
+        ))
+        return rows
+    }
+
+    // MARK: - Alert Pills & Actions
+
+    private var safetyAlertPill: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .font(.system(size: 11.5))
+            Text(viewModel.safetyMessage ?? "Thermal Watchdog Active (Auto Restored)")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.red)
+                .lineLimit(2)
+            Spacer()
+        }
+        .padding(8)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func errorAlertPill(message: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(.red)
+                .font(.system(size: 11.5))
+            Text(message)
+                .font(.system(size: 11))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Spacer()
+            Button {
+                viewModel.clearError()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var authorizationPill: some View {
+        Button {
+            viewModel.requestAuthorization()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.orange)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(viewModel.isAuthorizing ? "Authorizing…" : "Authorize Hardware Control")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text("Administrator access required for SMC fan & charge control")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                if viewModel.isAuthorizing {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.32), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(viewModel.isAuthorizing)
+    }
+
+    private func openDashboard(section: DashboardSection) {
+        viewModel.selectedDashboardSection = section
+        onDismissPopover()
+        onOpenDashboard()
+    }
+
+    private func updateAvailablePill(manifest: AppUpdateManifest) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 13.5))
+                .foregroundStyle(.blue)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("CoolMac v\(manifest.version) Available")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(updater.statusSummaryText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if case .downloading(_, let pct) = updater.state {
+                ProgressView(value: pct)
+                    .progressViewStyle(.circular)
+                    .controlSize(.small)
+            } else if case .installing = updater.state {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Button("Update") {
+                    updater.downloadAndInstall(manifest: manifest)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.blue.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private func openSystemBatterySettings() {
+        onDismissPopover()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.battery") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private struct VerticalCapLayout: Layout {
+    var maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let first = subviews.first else { return .zero }
+        let effectiveMax = proposal.height.map { min($0, maxHeight) } ?? maxHeight
+        let cappedProposal = ProposedViewSize(width: proposal.width, height: effectiveMax)
+        return first.sizeThatFits(cappedProposal)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let first = subviews.first else { return }
+        first.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}

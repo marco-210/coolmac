@@ -1,0 +1,590 @@
+import AppKit
+import CryptoKit
+import Foundation
+import Observation
+
+public struct AppUpdateManifest: Codable, Equatable, Sendable {
+    public let version: String
+    public let build: Int
+    public let downloadURL: String
+    public let sha256: String
+    public let publishedAt: String?
+    public let releaseNotes: String?
+
+    public init(
+        version: String,
+        build: Int,
+        downloadURL: String,
+        sha256: String,
+        publishedAt: String? = nil,
+        releaseNotes: String? = nil
+    ) {
+        self.version = version
+        self.build = build
+        self.downloadURL = downloadURL
+        self.sha256 = sha256
+        self.publishedAt = publishedAt
+        self.releaseNotes = releaseNotes
+    }
+}
+
+public struct SemanticVersion: Comparable, Equatable, Sendable {
+    public let components: [Int]
+
+    public init(_ raw: String) {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+        let parts = cleaned
+            .split(separator: "-")
+            .first?
+            .split(separator: ".")
+            .map { Int($0) ?? 0 } ?? [0]
+        self.components = parts.isEmpty ? [0] : parts
+    }
+
+    public static func == (lhs: SemanticVersion, rhs: SemanticVersion) -> Bool {
+        !(lhs < rhs) && !(rhs < lhs)
+    }
+
+    public static func < (lhs: SemanticVersion, rhs: SemanticVersion) -> Bool {
+        let count = max(lhs.components.count, rhs.components.count)
+        for idx in 0..<count {
+            let l = idx < lhs.components.count ? lhs.components[idx] : 0
+            let r = idx < rhs.components.count ? rhs.components[idx] : 0
+            if l != r { return l < r }
+        }
+        return false
+    }
+}
+
+@MainActor
+@Observable
+public final class AutoUpdateService {
+    public static let shared = AutoUpdateService()
+
+    public static let defaultFeedURL = URL(string: "https://coolmac.pages.dev/version.json")!
+
+    public enum UpdateState: Equatable, Sendable {
+        case idle
+        case checking
+        case upToDate(version: String, checkedAt: Date)
+        case updateAvailable(AppUpdateManifest)
+        case downloading(manifest: AppUpdateManifest, progress: Double)
+        case installing(manifest: AppUpdateManifest)
+        case failed(String)
+    }
+
+    private enum DefaultsKeys {
+        static let autoCheckEnabled = "coolmac.autoUpdate.enabled"
+        static let lastCheckTimestamp = "coolmac.autoUpdate.lastCheckTimestamp"
+        static let customFeedURL = "coolmac.autoUpdate.feedURL"
+    }
+
+    public private(set) var state: UpdateState = .idle
+
+    public var automaticallyChecksForUpdates: Bool {
+        didSet {
+            UserDefaults.standard.set(automaticallyChecksForUpdates, forKey: DefaultsKeys.autoCheckEnabled)
+            configurePeriodicTimer()
+        }
+    }
+
+    public private(set) var lastCheckDate: Date? {
+        didSet {
+            if let date = lastCheckDate {
+                UserDefaults.standard.set(date.timeIntervalSince1970, forKey: DefaultsKeys.lastCheckTimestamp)
+            }
+        }
+    }
+
+    private var periodicTimer: Timer?
+    private var activeTask: Task<Void, Never>?
+
+    public init() {
+        if UserDefaults.standard.object(forKey: DefaultsKeys.autoCheckEnabled) == nil {
+            self.automaticallyChecksForUpdates = true
+        } else {
+            self.automaticallyChecksForUpdates = UserDefaults.standard.bool(forKey: DefaultsKeys.autoCheckEnabled)
+        }
+
+        let ts = UserDefaults.standard.double(forKey: DefaultsKeys.lastCheckTimestamp)
+        if ts > 0 {
+            self.lastCheckDate = Date(timeIntervalSince1970: ts)
+        } else {
+            self.lastCheckDate = nil
+        }
+    }
+
+    public var currentVersionString: String {
+        if Bundle.main.bundleIdentifier == "com.coolmac.MacFanController",
+           let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+           !short.isEmpty {
+            return short
+        }
+        return "1.3.2"
+    }
+
+    public var currentBuildNumber: Int {
+        if Bundle.main.bundleIdentifier == "com.coolmac.MacFanController",
+           let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
+           let num = Int(raw) {
+            return num
+        }
+        return 11
+    }
+
+    public var feedURL: URL {
+        if let override = UserDefaults.standard.string(forKey: DefaultsKeys.customFeedURL),
+           let url = URL(string: override),
+           url.scheme == "https" {
+            return url
+        }
+        return Self.defaultFeedURL
+    }
+
+    public var availableManifest: AppUpdateManifest? {
+        switch state {
+        case .updateAvailable(let manifest),
+             .downloading(let manifest, _),
+             .installing(let manifest):
+            return manifest
+        default:
+            return nil
+        }
+    }
+
+    public var isBusy: Bool {
+        switch state {
+        case .checking, .downloading, .installing:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public var statusSummaryText: String {
+        switch state {
+        case .idle:
+            if let last = lastCheckDate {
+                let fmt = RelativeDateTimeFormatter()
+                fmt.unitsStyle = .abbreviated
+                return "Last checked \(fmt.localizedString(for: last, relativeTo: Date()))"
+            }
+            return "Current version v\(currentVersionString) (Build \(currentBuildNumber))"
+        case .checking:
+            return "Checking coolmac.pages.dev for updates…"
+        case .upToDate(let ver, _):
+            return "Up to date (v\(ver))"
+        case .updateAvailable(let manifest):
+            return "Update v\(manifest.version) available"
+        case .downloading(let manifest, let progress):
+            return "Downloading v\(manifest.version)… \(Int((progress * 100).rounded()))%"
+        case .installing(let manifest):
+            return "Verifying & installing v\(manifest.version)…"
+        case .failed(let message):
+            return message
+        }
+    }
+
+    public nonisolated static func isRemoteVersionNewer(
+        remoteVersion: String,
+        remoteBuild: Int,
+        localVersion: String,
+        localBuild: Int
+    ) -> Bool {
+        let remoteSem = SemanticVersion(remoteVersion)
+        let localSem = SemanticVersion(localVersion)
+        if remoteSem != localSem {
+            return remoteSem > localSem
+        }
+        return remoteBuild > localBuild
+    }
+
+    public nonisolated static func verifySHA256(fileURL: URL, expectedHex: String) throws -> Bool {
+        let cleanExpected = expectedHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard cleanExpected.count == 64 else { return false }
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = try? handle.read(upToCount: 256 * 1024)
+            if let chunk, !chunk.isEmpty {
+                hasher.update(data: chunk)
+                return true
+            }
+            return false
+        }) {}
+
+        let digest = hasher.finalize()
+        let actualHex = digest.map { String(format: "%02x", $0) }.joined()
+        return actualHex == cleanExpected
+    }
+
+    public func startAutomaticUpdateScheduler() {
+        configurePeriodicTimer()
+        guard automaticallyChecksForUpdates else { return }
+
+        // Check silently 5 seconds after launch if > 4 hours since last check
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, self.automaticallyChecksForUpdates else { return }
+            if let last = self.lastCheckDate, Date().timeIntervalSince(last) < 4 * 3600 {
+                return
+            }
+            self.checkForUpdates(userInitiated: false)
+        }
+    }
+
+    private func configurePeriodicTimer() {
+        periodicTimer?.invalidate()
+        periodicTimer = nil
+        guard automaticallyChecksForUpdates else { return }
+
+        let timer = Timer(timeInterval: 12 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.automaticallyChecksForUpdates else { return }
+                self.checkForUpdates(userInitiated: false)
+            }
+        }
+        timer.tolerance = 300
+        RunLoop.main.add(timer, forMode: .common)
+        periodicTimer = timer
+    }
+
+    public func checkForUpdates(userInitiated: Bool = false) {
+        guard !isBusy else { return }
+        state = .checking
+
+        activeTask?.cancel()
+        let url = feedURL
+        let localVer = currentVersionString
+        let localBuild = currentBuildNumber
+
+        activeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                var request = URLRequest(url: url)
+                request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+                request.timeoutInterval = 15
+                request.setValue("CoolMac/\(localVer) (macOS)", forHTTPHeaderField: "User-Agent")
+
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    throw NSError(domain: "AutoUpdate", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "Update server returned an unexpected response."
+                    ])
+                }
+
+                let manifest = try JSONDecoder().decode(AppUpdateManifest.self, from: data)
+                let now = Date()
+                self.lastCheckDate = now
+
+                if Self.isRemoteVersionNewer(
+                    remoteVersion: manifest.version,
+                    remoteBuild: manifest.build,
+                    localVersion: localVer,
+                    localBuild: localBuild
+                ) {
+                    self.state = .updateAvailable(manifest)
+                    if userInitiated {
+                        self.presentUpdateAvailableAlert(manifest: manifest)
+                    }
+                } else {
+                    self.state = .upToDate(version: localVer, checkedAt: now)
+                    if userInitiated {
+                        self.presentUpToDateAlert(version: localVer)
+                    }
+                }
+            } catch is CancellationError {
+                self.state = .idle
+            } catch {
+                let msg = "Update check failed: \(error.localizedDescription)"
+                self.state = .failed(msg)
+                if userInitiated {
+                    self.presentErrorAlert(title: "Update Check Failed", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    public func downloadAndInstall(manifest: AppUpdateManifest) {
+        switch state {
+        case .downloading, .installing:
+            return
+        default:
+            break
+        }
+
+        guard let dmgURL = URL(string: manifest.downloadURL), dmgURL.scheme == "https" else {
+            state = .failed("Invalid HTTPS update URL.")
+            return
+        }
+
+        state = .downloading(manifest: manifest, progress: 0.04)
+
+        activeTask?.cancel()
+        activeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let workDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("CoolMacUpdate-\(UUID().uuidString)", isDirectory: true)
+
+            do {
+                try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+                let localDMG = workDir.appendingPathComponent("MacFanController.dmg")
+
+                try await self.streamDownload(from: dmgURL, to: localDMG, manifest: manifest)
+
+                self.state = .installing(manifest: manifest)
+
+                let validHash = try await Task.detached(priority: .userInitiated) {
+                    try AutoUpdateService.verifySHA256(fileURL: localDMG, expectedHex: manifest.sha256)
+                }.value
+
+                guard validHash else {
+                    try? FileManager.default.removeItem(at: workDir)
+                    throw NSError(domain: "AutoUpdate", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: "Downloaded DMG failed SHA-256 integrity verification."
+                    ])
+                }
+
+                let stagedApp = try await Task.detached(priority: .userInitiated) {
+                    try AutoUpdateService.extractAppFromDMG(dmgURL: localDMG, workDir: workDir)
+                }.value
+
+                try self.launchDetachedInstallerAndTerminate(stagedAppURL: stagedApp, workDir: workDir)
+            } catch is CancellationError {
+                try? FileManager.default.removeItem(at: workDir)
+                self.state = .updateAvailable(manifest)
+            } catch {
+                try? FileManager.default.removeItem(at: workDir)
+                self.state = .failed(error.localizedDescription)
+                self.presentErrorAlert(title: "Update Installation Failed", message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func streamDownload(from url: URL, to destination: URL, manifest: AppUpdateManifest) async throws {
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = 60
+
+        let (bytes, response) = try await URLSession.shared.bytes(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw NSError(domain: "AutoUpdate", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to download MacFanController.dmg (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0))."
+            ])
+        }
+
+        let expectedBytes = max(response.expectedContentLength, 2_500_000)
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destination)
+        defer { try? handle.close() }
+
+        var buffer = Data()
+        buffer.reserveCapacity(64 * 1024)
+        var received: Int64 = 0
+        var lastReportedPct: Int = 4
+
+        for try await byte in bytes {
+            buffer.append(byte)
+            if buffer.count >= 64 * 1024 {
+                try handle.write(contentsOf: buffer)
+                received += Int64(buffer.count)
+                buffer.removeAll(keepingCapacity: true)
+
+                let pct = min(98, max(5, Int((Double(received) / Double(expectedBytes)) * 100)))
+                if pct != lastReportedPct {
+                    lastReportedPct = pct
+                    self.state = .downloading(manifest: manifest, progress: Double(pct) / 100.0)
+                }
+            }
+        }
+
+        if !buffer.isEmpty {
+            try handle.write(contentsOf: buffer)
+        }
+        self.state = .downloading(manifest: manifest, progress: 1.0)
+    }
+
+    private nonisolated static func extractAppFromDMG(dmgURL: URL, workDir: URL) throws -> URL {
+        let attachProc = Process()
+        attachProc.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        attachProc.arguments = ["attach", "-nobrowse", "-readonly", "-plist", dmgURL.path]
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        attachProc.standardOutput = outPipe
+        attachProc.standardError = errPipe
+
+        try attachProc.run()
+        attachProc.waitUntilExit()
+
+        guard attachProc.terminationStatus == 0 else {
+            let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "hdiutil attach failed"
+            throw NSError(domain: "AutoUpdate", code: 4, userInfo: [NSLocalizedDescriptionKey: errText])
+        }
+
+        let plistData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        guard let plist = try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              let entities = plist["system-entities"] as? [[String: Any]] else {
+            throw NSError(domain: "AutoUpdate", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "Could not parse mounted DMG volume list."
+            ])
+        }
+
+        let mountPoint = entities.compactMap { $0["mount-point"] as? String }.first
+        guard let mountPoint else {
+            throw NSError(domain: "AutoUpdate", code: 6, userInfo: [
+                NSLocalizedDescriptionKey: "No mount point found in update DMG."
+            ])
+        }
+
+        defer {
+            let detach = Process()
+            detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            detach.arguments = ["detach", mountPoint, "-force"]
+            try? detach.run()
+            detach.waitUntilExit()
+        }
+
+        let mountedVolumeURL = URL(fileURLWithPath: mountPoint, isDirectory: true)
+        let candidateNames = ["CoolMac.app", "MacFanController.app", "Mac Fan Controller.app"]
+        let subAppURL = candidateNames
+            .map { mountedVolumeURL.appendingPathComponent($0, isDirectory: true) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        let rootContentsURL = mountedVolumeURL.appendingPathComponent("Contents/Info.plist")
+        let mountedAppURL: URL? = subAppURL ?? (FileManager.default.fileExists(atPath: rootContentsURL.path) ? mountedVolumeURL : nil)
+
+        guard let mountedAppURL else {
+            throw NSError(domain: "AutoUpdate", code: 7, userInfo: [
+                NSLocalizedDescriptionKey: "CoolMac.app was not found inside the downloaded DMG."
+            ])
+        }
+
+        let infoPlistURL = mountedAppURL.appendingPathComponent("Contents/Info.plist")
+        guard let infoDict = NSDictionary(contentsOf: infoPlistURL) as? [String: Any],
+              let bundleID = infoDict["CFBundleIdentifier"] as? String,
+              bundleID == "com.coolmac.MacFanController" else {
+            throw NSError(domain: "AutoUpdate", code: 8, userInfo: [
+                NSLocalizedDescriptionKey: "Downloaded application bundle identifier did not match com.coolmac.MacFanController."
+            ])
+        }
+
+        let stagedAppURL = workDir.appendingPathComponent("CoolMac.app", isDirectory: true)
+        if FileManager.default.fileExists(atPath: stagedAppURL.path) {
+            try FileManager.default.removeItem(at: stagedAppURL)
+        }
+        try FileManager.default.copyItem(at: mountedAppURL, to: stagedAppURL)
+
+        // Strip quarantine xattr on staged app
+        let xattrProc = Process()
+        xattrProc.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+        xattrProc.arguments = ["-cr", stagedAppURL.path]
+        try? xattrProc.run()
+        xattrProc.waitUntilExit()
+
+        return stagedAppURL
+    }
+
+    private func launchDetachedInstallerAndTerminate(stagedAppURL: URL, workDir: URL) throws {
+        let currentBundleURL = Bundle.main.bundleURL
+        let targetAppURL: URL
+        let legacyBundleToRemove: String?
+        if currentBundleURL.pathExtension == "app" {
+            if currentBundleURL.lastPathComponent != "CoolMac.app" {
+                targetAppURL = currentBundleURL.deletingLastPathComponent().appendingPathComponent("CoolMac.app", isDirectory: true)
+                legacyBundleToRemove = currentBundleURL.path
+            } else {
+                targetAppURL = currentBundleURL
+                legacyBundleToRemove = nil
+            }
+        } else {
+            targetAppURL = URL(fileURLWithPath: "/Applications/CoolMac.app", isDirectory: true)
+            legacyBundleToRemove = "/Applications/MacFanController.app"
+        }
+
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let scriptURL = workDir.appendingPathComponent("install_update.sh")
+
+        let script = """
+        #!/bin/sh
+        PID=\(pid)
+        STAGED="$1"
+        TARGET="$2"
+        WORKDIR="$3"
+
+        # Wait up to 10 seconds for current process to exit and restore Auto SMC
+        i=0
+        while kill -0 "$PID" 2>/dev/null && [ $i -lt 50 ]; do
+          sleep 0.2
+          i=$((i + 1))
+        done
+
+        if rm -rf "$TARGET" 2>/dev/null && ditto "$STAGED" "$TARGET" 2>/dev/null; then
+          \(legacyBundleToRemove.map { "rm -rf '\($0)' 2>/dev/null || true" } ?? "true")
+          /usr/bin/xattr -cr "$TARGET" 2>/dev/null || true
+        else
+          /usr/bin/osascript -e "do shell script \\"rm -rf '$TARGET' && ditto '$STAGED' '$TARGET' && /usr/bin/xattr -cr '$TARGET'\\" with administrator privileges" >/dev/null 2>&1
+        fi
+
+        /usr/bin/open "$TARGET" >/dev/null 2>&1 &
+        rm -rf "$WORKDIR" >/dev/null 2>&1 &
+        """
+
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        let launcher = Process()
+        launcher.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
+        launcher.arguments = ["/bin/sh", scriptURL.path, stagedAppURL.path, targetAppURL.path, workDir.path]
+        launcher.standardOutput = FileHandle.nullDevice
+        launcher.standardError = FileHandle.nullDevice
+        try launcher.run()
+
+        NSApplication.shared.terminate(nil)
+    }
+
+    // MARK: - User Alerts
+
+    public func presentUpdateAvailableAlert(manifest: AppUpdateManifest) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "A New Version of CoolMac is Available (v\(manifest.version))"
+        let notes = manifest.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let notes, !notes.isEmpty {
+            alert.informativeText = "You are currently running v\(currentVersionString).\n\nWhat’s New:\n\(notes)"
+        } else {
+            alert.informativeText = "CoolMac v\(manifest.version) (Build \(manifest.build)) is ready to download and install. You are currently running v\(currentVersionString)."
+        }
+        alert.addButton(withTitle: "Install & Relaunch")
+        alert.addButton(withTitle: "Later")
+
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            downloadAndInstall(manifest: manifest)
+        }
+    }
+
+    private func presentUpToDateAlert(version: String) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "You’re Up to Date!"
+        alert.informativeText = "CoolMac v\(version) (Build \(currentBuildNumber)) is currently the newest version available."
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    private func presentErrorAlert(title: String, message: String) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+}

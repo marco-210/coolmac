@@ -1,0 +1,512 @@
+import AppKit
+import Observation
+import SwiftUI
+
+private final class KeyableDashboardWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+@MainActor
+public final class DashboardWindowController: NSObject, NSWindowDelegate {
+    private let viewModel: FanViewModel
+    private var window: NSWindow?
+
+    public init(viewModel: FanViewModel) {
+        self.viewModel = viewModel
+        super.init()
+    }
+
+    public func show(section: DashboardSection? = nil) {
+        // Strictly preserve .accessory policy so no Dock icon ever appears
+        if NSApp.activationPolicy() != .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
+
+        if let section {
+            viewModel.selectedDashboardSection = section
+        }
+
+        let win = window ?? makeWindow()
+        self.window = win
+
+        if win.contentViewController == nil {
+            let hosting = NSHostingController(rootView: DashboardView(viewModel: viewModel))
+            win.contentViewController = hosting
+        }
+
+        if win.isMiniaturized {
+            win.deminiaturize(nil)
+        }
+
+        viewModel.setDashboardVisible(true)
+        NSApp.activate()
+        win.makeKeyAndOrderFront(nil)
+        win.orderFrontRegardless()
+    }
+
+    private func makeWindow() -> NSWindow {
+        let contentRect = NSRect(x: 0, y: 0, width: 960, height: 740)
+        let styleMask: NSWindow.StyleMask = [
+            .titled,
+            .closable,
+            .miniaturizable,
+            .resizable,
+            .fullSizeContentView
+        ]
+        let win = KeyableDashboardWindow(
+            contentRect: contentRect,
+            styleMask: styleMask,
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "CoolMac"
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
+        win.isMovableByWindowBackground = false
+        win.isReleasedWhenClosed = false
+        win.minSize = NSSize(width: 880, height: 650)
+        win.delegate = self
+        win.center()
+        return win
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        viewModel.setDashboardVisible(false)
+        let closingWindow = self.window
+        DispatchQueue.main.async {
+            if closingWindow?.isVisible == false {
+                closingWindow?.contentViewController = nil
+            }
+        }
+    }
+
+    public func windowDidMiniaturize(_ notification: Notification) {
+        viewModel.setDashboardVisible(false)
+    }
+
+    public func windowDidDeminiaturize(_ notification: Notification) {
+        viewModel.setDashboardVisible(true)
+    }
+}
+
+private struct MenuBarButtonPresentationState: Equatable {
+    var showIcon: Bool
+    var iconStyle: MenuBarIconStyle
+    var trioKey: TrioIconRenderKey?
+    var labelText: String
+    var classicFanDegreesPerSecond: Int
+}
+
+@MainActor
+public final class StatusBarController: NSObject, NSPopoverDelegate {
+    private static let spinFrameCount = 36
+    private static var cachedSpinFrames: [NSImage] = []
+
+    private let viewModel: FanViewModel
+    private let onOpenDashboard: @MainActor (DashboardSection?) -> Void
+    private let statusItem: NSStatusItem
+    private let popover: NSPopover
+
+    private var lastPresentedState: MenuBarButtonPresentationState?
+    private var appResignObserver: NSObjectProtocol?
+    private var isObserving = true
+
+    private var fanSpinTimer: Timer?
+    private var fanSpinInterval: TimeInterval = 0
+    private var currentSpinDegreesPerSecond: Double = 0
+    private var currentSpinAngle: Double = 0
+    private var lastSpinTickTime: TimeInterval = 0
+    private var lastRenderedSpinBucket: Int = 0
+
+    public init(
+        viewModel: FanViewModel,
+        onOpenDashboard: @escaping @MainActor (DashboardSection?) -> Void
+    ) {
+        self.viewModel = viewModel
+        self.onOpenDashboard = onOpenDashboard
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.popover = NSPopover()
+        super.init()
+
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+
+        configureStatusButton()
+        observeAndRenderMenuBarButton()
+    }
+
+    public func invalidate() {
+        isObserving = false
+        stopFanSpinTimer()
+        removeAppResignObserver()
+        popover.contentViewController = nil
+        NSStatusBar.system.removeStatusItem(statusItem)
+    }
+
+    private func configureStatusButton() {
+        guard let button = statusItem.button else { return }
+        button.target = self
+        button.action = #selector(handleStatusBarClick(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        button.imageHugsTitle = true
+        button.imageScaling = .scaleNone
+        button.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+        button.toolTip = "CoolMac"
+    }
+
+    private func observeAndRenderMenuBarButton() {
+        guard isObserving else { return }
+
+        let state: MenuBarButtonPresentationState = withObservationTracking {
+            let settings = viewModel.menuBarSettings
+            let label = viewModel.menuBarLabelText
+            let trioKey: TrioIconRenderKey? = (settings.showIcon && settings.iconStyle == .trioRing)
+                ? TrioMenuBarIconRenderer.makeKey(
+                    pointSize: 22.0,
+                    isDarkAppearance: false,
+                    settings: settings,
+                    battery: viewModel.batteryState,
+                    power: viewModel.powerTelemetry,
+                    fanPercentage: viewModel.averageFanPercentage,
+                    isManualOverride: viewModel.isManualOrCurveOverride,
+                    isChargeHeldByLimiter: false
+                )
+                : nil
+            let degPerSec: Int = (settings.showIcon && settings.iconStyle == .fanBlades)
+                ? Int(round(FanSpinPhysics.degreesPerSecond(
+                    rpm: viewModel.averageRPM,
+                    minRPM: viewModel.averageMinRPM,
+                    maxRPM: viewModel.averageMaxRPM
+                )))
+                : 0
+            return MenuBarButtonPresentationState(
+                showIcon: settings.showIcon,
+                iconStyle: settings.iconStyle,
+                trioKey: trioKey,
+                labelText: label,
+                classicFanDegreesPerSecond: degPerSec
+            )
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.observeAndRenderMenuBarButton()
+            }
+        }
+
+        applyButtonStateIfChanged(state)
+    }
+
+    private func applyButtonStateIfChanged(_ state: MenuBarButtonPresentationState) {
+        guard state != lastPresentedState, let button = statusItem.button else { return }
+        lastPresentedState = state
+
+        let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+
+        if state.showIcon {
+            let iconImage: NSImage?
+            switch state.iconStyle {
+            case .trioRing:
+                stopFanSpinTimer()
+                if let key = state.trioKey {
+                    iconImage = TrioMenuBarIconRenderer.renderDynamicMenuBarImage(baseKey: key, scaleFactor: scale)
+                } else {
+                    iconImage = classicFanSymbolImage(bucket: 0)
+                }
+            case .fanBlades:
+                iconImage = classicFanSymbolImage(bucket: lastRenderedSpinBucket)
+                updateFanSpinTimer(degreesPerSecond: Double(state.classicFanDegreesPerSecond))
+            }
+
+            button.image = iconImage
+            if state.labelText.isEmpty {
+                button.title = ""
+                button.imagePosition = .imageOnly
+            } else {
+                button.title = " " + state.labelText
+                button.imagePosition = .imageLeading
+            }
+        } else {
+            stopFanSpinTimer()
+            button.image = nil
+            button.imagePosition = .noImage
+            button.title = state.labelText.isEmpty ? "Fan" : state.labelText
+        }
+    }
+
+    private func updateFanSpinTimer(degreesPerSecond: Double) {
+        currentSpinDegreesPerSecond = max(0.0, degreesPerSecond)
+        guard currentSpinDegreesPerSecond > 0.0 else {
+            stopFanSpinTimer()
+            return
+        }
+
+        let targetInterval: TimeInterval = currentSpinDegreesPerSecond < 160.0 ? (1.0 / 12.0) : (1.0 / 18.0)
+        if fanSpinTimer != nil && abs(fanSpinInterval - targetInterval) < 0.005 {
+            return
+        }
+
+        fanSpinTimer?.invalidate()
+        fanSpinInterval = targetInterval
+        lastSpinTickTime = ProcessInfo.processInfo.systemUptime
+
+        let timer = Timer(timeInterval: targetInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.stepFanSpinAnimation()
+            }
+        }
+        timer.tolerance = targetInterval * 0.25
+        RunLoop.main.add(timer, forMode: .common)
+        fanSpinTimer = timer
+    }
+
+    private func stopFanSpinTimer() {
+        fanSpinTimer?.invalidate()
+        fanSpinTimer = nil
+        fanSpinInterval = 0
+        currentSpinDegreesPerSecond = 0
+    }
+
+    private func stepFanSpinAnimation() {
+        guard currentSpinDegreesPerSecond > 0.0,
+              let state = lastPresentedState,
+              state.showIcon,
+              state.iconStyle == .fanBlades,
+              let button = statusItem.button else {
+            stopFanSpinTimer()
+            return
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = min(0.25, max(0.0, now - lastSpinTickTime))
+        lastSpinTickTime = now
+        currentSpinAngle = (currentSpinAngle + dt * currentSpinDegreesPerSecond).truncatingRemainder(dividingBy: 360.0)
+        let bucket = Int((currentSpinAngle / 10.0).rounded()) % Self.spinFrameCount
+        if bucket != lastRenderedSpinBucket {
+            lastRenderedSpinBucket = bucket
+            button.image = classicFanSymbolImage(bucket: bucket)
+        }
+    }
+
+    private func classicFanSymbolImage(bucket: Int = 0) -> NSImage? {
+        if Self.cachedSpinFrames.isEmpty {
+            Self.cachedSpinFrames = Self.buildSpinFrames()
+        }
+        guard !Self.cachedSpinFrames.isEmpty else { return nil }
+        let safeIdx = ((bucket % Self.cachedSpinFrames.count) + Self.cachedSpinFrames.count) % Self.cachedSpinFrames.count
+        return Self.cachedSpinFrames[safeIdx]
+    }
+
+    private static func buildSpinFrames() -> [NSImage] {
+        let config = NSImage.SymbolConfiguration(pointSize: 16.0, weight: .semibold)
+        guard let baseSymbol = NSImage(systemSymbolName: "fanblades.fill", accessibilityDescription: "CoolMac")?
+            .withSymbolConfiguration(config) else {
+            return []
+        }
+
+        let boxSize: CGFloat = 18.0
+        let canvasRect = NSRect(x: 0, y: 0, width: boxSize, height: boxSize)
+        var frames: [NSImage] = []
+        frames.reserveCapacity(spinFrameCount)
+
+        for idx in 0..<spinFrameCount {
+            let degrees = CGFloat(idx) * (360.0 / CGFloat(spinFrameCount))
+            let radians = -degrees * .pi / 180.0 // clockwise rotation
+            let frame = NSImage(size: canvasRect.size, flipped: false) { rect in
+                guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+                ctx.saveGState()
+                ctx.translateBy(x: rect.midX, y: rect.midY)
+                ctx.rotate(by: radians)
+                let symbolSize = baseSymbol.size
+                let drawRect = NSRect(
+                    x: -symbolSize.width / 2.0,
+                    y: -symbolSize.height / 2.0,
+                    width: symbolSize.width,
+                    height: symbolSize.height
+                )
+                baseSymbol.draw(in: drawRect)
+                ctx.restoreGState()
+                return true
+            }
+            frame.isTemplate = true
+            frames.append(frame)
+        }
+        return frames
+    }
+
+    @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
+        if let event = NSApp.currentEvent,
+           event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {
+            presentContextMenu(from: sender)
+            return
+        }
+        togglePopover()
+    }
+
+    public func togglePopover() {
+        if popover.isShown {
+            closePopover()
+        } else {
+            showPopover()
+        }
+    }
+
+    public func showPopover() {
+        guard let button = statusItem.button else { return }
+
+        let rootView = MenuBarPopupView(
+            viewModel: viewModel,
+            showsStandaloneBackground: false,
+            onDismissPopover: { [weak self] in
+                self?.closePopover()
+            },
+            onOpenDashboard: { [weak self] in
+                self?.onOpenDashboard(nil)
+            }
+        )
+        let hosting = NSHostingController(rootView: rootView)
+        hosting.sizingOptions = [.preferredContentSize]
+        hosting.safeAreaRegions = []
+        popover.contentViewController = hosting
+
+        viewModel.setPopoverVisible(true)
+        NSApp.activate()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        installAppResignObserver()
+    }
+
+    public func closePopover() {
+        guard popover.isShown else { return }
+        popover.performClose(nil)
+    }
+
+    public func popoverDidClose(_ notification: Notification) {
+        removeAppResignObserver()
+        viewModel.setPopoverVisible(false)
+        popover.contentViewController = nil
+    }
+
+    private func installAppResignObserver() {
+        removeAppResignObserver()
+        appResignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.closePopover()
+            }
+        }
+    }
+
+    private func removeAppResignObserver() {
+        if let observer = appResignObserver {
+            NotificationCenter.default.removeObserver(observer)
+            appResignObserver = nil
+        }
+    }
+
+    private func presentContextMenu(from button: NSStatusBarButton) {
+        closePopover()
+        let menu = NSMenu()
+
+        let dashItem = NSMenuItem(title: "Open Dashboard…", action: #selector(menuOpenCooling), keyEquivalent: "")
+        dashItem.target = self
+        menu.addItem(dashItem)
+
+        let powerItem = NSMenuItem(title: "Battery & Power…", action: #selector(menuOpenPower), keyEquivalent: "")
+        powerItem.target = self
+        menu.addItem(powerItem)
+
+        let iconItem = NSMenuItem(title: "Menu Bar & Icon Settings…", action: #selector(menuOpenMenuBarSettings), keyEquivalent: "")
+        iconItem.target = self
+        menu.addItem(iconItem)
+
+        menu.addItem(.separator())
+
+        let lpmItem = NSMenuItem(title: "Low Power Mode", action: #selector(menuToggleLowPowerMode), keyEquivalent: "")
+        lpmItem.target = self
+        lpmItem.state = viewModel.batteryState.isLowPowerMode ? .on : .off
+        menu.addItem(lpmItem)
+
+        menu.addItem(.separator())
+
+        for preset in BuiltinPresetType.allCases {
+            let item = NSMenuItem(title: preset.rawValue, action: #selector(menuSelectBuiltinPreset(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset.rawValue
+            item.state = (viewModel.activeSelection == .builtin(preset)) ? .on : .off
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        let updater = AutoUpdateService.shared
+        let updateTitle: String
+        if let manifest = updater.availableManifest {
+            updateTitle = "Install Update (v\(manifest.version))…"
+        } else {
+            updateTitle = "Check for Updates…"
+        }
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(menuCheckForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
+        if !viewModel.isSimulatedMode && viewModel.isAuthorized && !PrivilegedSMCWriter.shared.isRunningAsRoot {
+            let revokeItem = NSMenuItem(title: "Revoke Root Access (Read-Only Mode)", action: #selector(menuRevokeAuthorization), keyEquivalent: "")
+            revokeItem.target = self
+            menu.addItem(revokeItem)
+        }
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "Quit CoolMac", action: #selector(menuQuit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        statusItem.menu = menu
+        button.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func menuRevokeAuthorization() {
+        viewModel.revokeAuthorization()
+    }
+
+    @objc private func menuOpenCooling() {
+        onOpenDashboard(.cooling)
+    }
+
+    @objc private func menuOpenPower() {
+        onOpenDashboard(.batteryPower)
+    }
+
+    @objc private func menuOpenMenuBarSettings() {
+        onOpenDashboard(.menuBar)
+    }
+
+    @objc private func menuToggleLowPowerMode() {
+        viewModel.toggleLowPowerMode()
+    }
+
+    @objc private func menuSelectBuiltinPreset(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = BuiltinPresetType(rawValue: raw) else { return }
+        viewModel.selectPreset(.builtin(preset))
+    }
+
+    @objc private func menuCheckForUpdates() {
+        let updater = AutoUpdateService.shared
+        if let manifest = updater.availableManifest {
+            updater.presentUpdateAvailableAlert(manifest: manifest)
+        } else {
+            updater.checkForUpdates(userInitiated: true)
+        }
+    }
+
+    @objc private func menuQuit() {
+        NSApplication.shared.terminate(nil)
+    }
+}

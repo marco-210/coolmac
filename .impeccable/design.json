@@ -1,0 +1,379 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-14T04:20:00Z",
+  "title": "Design System: CoolMac",
+  "extensions": {
+    "colorMeta": {
+      "cobalt": {
+        "role": "primary",
+        "displayName": "Cobalt Turbine Blue",
+        "canonical": "#0956d6",
+        "tonalRamp": ["#000534", "#001d65", "#013b9d", "#0f5ada", "#3e82fe", "#87aef3", "#b9d2fd", "#e6effe"]
+      },
+      "cobalt-hover": {
+        "role": "primary",
+        "displayName": "Deep Cobalt Press",
+        "canonical": "#0747b3",
+        "tonalRamp": ["#00082f", "#001c67", "#003a9f", "#215ecc", "#4985f0", "#84aef7", "#bcd2f7", "#e7effc"]
+      },
+      "cobalt-bright": {
+        "role": "primary",
+        "displayName": "Signal Cobalt Bright",
+        "canonical": "#3b82f6",
+        "tonalRamp": ["#000830", "#00205f", "#043e94", "#155ecf", "#4285f3", "#80affa", "#bbd2f9", "#e7effd"]
+      },
+      "cobalt-tint": {
+        "role": "primary",
+        "displayName": "Cobalt Ice Tint",
+        "canonical": "#e0ecff",
+        "tonalRamp": ["#0a0d13", "#202731", "#3c4654", "#5c6777", "#808a9a", "#a6afbc", "#ccd1da", "#eceff2"]
+      },
+      "cyan-hub": {
+        "role": "secondary",
+        "displayName": "Electric Hub Cyan",
+        "canonical": "#0ca6c2",
+        "tonalRamp": ["#001117", "#002c35", "#134d5a", "#1c7284", "#0499b3", "#67bcd1", "#aadae7", "#def3f9"]
+      },
+      "cyan-bright": {
+        "role": "secondary",
+        "displayName": "Oscilloscope Cyan Bright",
+        "canonical": "#22d3ee",
+        "tonalRamp": ["#001117", "#092c32", "#004f5a", "#28717e", "#0a9aaf", "#55bfd2", "#a3dce8", "#dbf4f9"]
+      },
+      "emerald-charge": {
+        "role": "tertiary",
+        "displayName": "Emerald SmartCharge",
+        "canonical": "#15803d",
+        "tonalRamp": ["#001401", "#023012", "#005422", "#097b38", "#459f5d", "#7dc18b", "#b5ddbc", "#e2f4e5"]
+      },
+      "emerald-bright": {
+        "role": "tertiary",
+        "displayName": "Luminous Charge Green",
+        "canonical": "#22c55e",
+        "tonalRamp": ["#001401", "#00300f", "#0e5325", "#137a38", "#2ea252", "#63c77b", "#a9e1b3", "#ddf6e1"]
+      },
+      "amber-bright": {
+        "role": "tertiary",
+        "displayName": "Operating Cursor Amber",
+        "canonical": "#f59e0b",
+        "tonalRamp": ["#1d0600", "#362207", "#623b00", "#875c24", "#bb780e", "#e09f4e", "#f1c99c", "#fdebd7"]
+      },
+      "crimson-watchdog": {
+        "role": "tertiary",
+        "displayName": "Watchdog Trip Crimson",
+        "canonical": "#dc2626",
+        "tonalRamp": ["#270000", "#500002", "#811413", "#b82523", "#eb453d", "#f98a7d", "#fbc1b9", "#fee9e6"]
+      },
+      "crimson-bright": {
+        "role": "tertiary",
+        "displayName": "Watchdog Alert Coral",
+        "canonical": "#f87171",
+        "tonalRamp": ["#250001", "#4e020c", "#860019", "#b12f37", "#d85b5c", "#f38d8a", "#ffbebb", "#fee9e7"]
+      },
+      "bg-daylight": {
+        "role": "neutral",
+        "displayName": "Daylight Silver-Ice",
+        "canonical": "#f4f8fc",
+        "tonalRamp": ["#0b0d0f", "#23272b", "#40464b", "#61676d", "#848a90", "#aaafb3", "#ced1d4", "#edeff0"]
+      },
+      "bg-surface": {
+        "role": "neutral",
+        "displayName": "Instrument Pure Surface",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#0d0d0d", "#262626", "#454545", "#666666", "#898989", "#aeaeae", "#d1d1d1", "#eeeeee"]
+      },
+      "bg-subtle": {
+        "role": "neutral",
+        "displayName": "Subtle Ice Wash",
+        "canonical": "#eaf1f8",
+        "tonalRamp": ["#0b0d10", "#23272b", "#40464b", "#61676d", "#848a90", "#aaafb3", "#ced1d4", "#edeff0"]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Deep Slate Ink",
+        "canonical": "#0b1526",
+        "tonalRamp": ["#090d15", "#1e2734", "#3a4558", "#5a677c", "#7d8a9f", "#a4afc0", "#cbd1dc", "#eceff4"]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Tempered Slate Secondary",
+        "canonical": "#2e435e",
+        "tonalRamp": ["#060e17", "#19273a", "#324660", "#516885", "#758ba8", "#9db0c8", "#c7d2e1", "#eaeff6"]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Calibrated Slate Muted",
+        "canonical": "#475e7b",
+        "tonalRamp": ["#060e18", "#18273a", "#314661", "#516885", "#748ba9", "#9db0c8", "#c6d2e1", "#eaeff6"]
+      },
+      "seam-light": {
+        "role": "neutral",
+        "displayName": "Daylight Hairline Seam",
+        "canonical": "#d5e1ee",
+        "tonalRamp": ["#0a0e11", "#20272e", "#3d4650", "#5d6773", "#808a96", "#a6afb8", "#ccd2d7", "#eceff1"]
+      },
+      "seam-light-strong": {
+        "role": "neutral",
+        "displayName": "Reinforced Daylight Seam",
+        "canonical": "#b9cce0",
+        "tonalRamp": ["#080e14", "#1d2833", "#384756", "#57687a", "#7a8b9d", "#a2b0be", "#c9d2db", "#ebeff3"]
+      },
+      "bg-obsidian": {
+        "role": "neutral",
+        "displayName": "Obsidian Chassis",
+        "canonical": "#0a101c",
+        "tonalRamp": ["#0b0d13", "#212731", "#3e4553", "#5e6676", "#818999", "#a7aebb", "#cdd1d9", "#eceef2"]
+      },
+      "bg-anodized": {
+        "role": "neutral",
+        "displayName": "Anodized Dark Slate",
+        "canonical": "#10192b",
+        "tonalRamp": ["#090d15", "#1f2635", "#3b4559", "#5b667d", "#7e8aa0", "#a5aec1", "#cbd1dd", "#eceef4"]
+      },
+      "bg-panel-dark": {
+        "role": "neutral",
+        "displayName": "Machined Panel Dark",
+        "canonical": "#162238",
+        "tonalRamp": ["#080d16", "#1d2737", "#38455c", "#586781", "#7b8aa4", "#a2afc4", "#cad1df", "#ebeff5"]
+      },
+      "bg-panel-elevated": {
+        "role": "neutral",
+        "displayName": "Elevated Control Slate",
+        "canonical": "#1c2b45",
+        "tonalRamp": ["#080d17", "#1b273a", "#364560", "#556784", "#788aa8", "#a0afc7", "#c8d2e1", "#ebeff6"]
+      },
+      "ink-on-dark": {
+        "role": "neutral",
+        "displayName": "Vapor White Ink",
+        "canonical": "#f0f6ff",
+        "tonalRamp": ["#0c0d10", "#23272c", "#41454c", "#61666e", "#848a91", "#aaaeb5", "#ced1d5", "#edeef0"]
+      },
+      "ink-on-dark-secondary": {
+        "role": "neutral",
+        "displayName": "Cool Alloy Secondary",
+        "canonical": "#b7cae4",
+        "tonalRamp": ["#080e15", "#1c2736", "#37465a", "#57677e", "#7a8ba2", "#a1afc2", "#c9d2de", "#ebeff4"]
+      },
+      "ink-on-dark-muted": {
+        "role": "neutral",
+        "displayName": "Muted Alloy Label",
+        "canonical": "#8ca5c6",
+        "tonalRamp": ["#060e18", "#18273b", "#324661", "#516886", "#748ba9", "#9db0c9", "#c6d2e2", "#eaeff6"]
+      },
+      "seam-dark": {
+        "role": "neutral",
+        "displayName": "Dark Hairline Seam",
+        "canonical": "#243552",
+        "tonalRamp": ["#070d18", "#1a263b", "#344562", "#546787", "#778aaa", "#9fafc9", "#c8d2e2", "#eaeff6"]
+      },
+      "seam-dark-strong": {
+        "role": "neutral",
+        "displayName": "Reinforced Dark Seam",
+        "canonical": "#32486d",
+        "tonalRamp": ["#060d1a", "#17263f", "#304568", "#4f678e", "#728ab1", "#9bafcf", "#c6d2e6", "#e9eff8"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "First-viewport hero thesis h1 with balanced wrapping and single cobalt accent span."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Primary section h2 headers across Simulator, Capabilities, Architecture, Setup, Download, and FAQ."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Workbench Bento panel h3 titles, flagship download heading, and FAQ accordion questions."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Bilingual English and Traditional Chinese UI prose, ledes, checklists, and control labels."
+      },
+      "label": {
+        "displayName": "Telemetry & Register Mono",
+        "purpose": "Tabular zero-ligature AppleSMC four-character keys, live RPM/watt/Celsius readouts, SHA-256 digests, and CLI commands."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-window-light",
+        "value": "0 26px 60px -18px rgba(9, 24, 52, 0.22), 0 8px 20px -10px rgba(9, 24, 52, 0.12)",
+        "purpose": "Structural macOS lift for simulated menu bar strip, MenuBarPopupView popover, and floating toast on daylight surfaces."
+      },
+      {
+        "name": "shadow-window-dark",
+        "value": "0 32px 72px -20px rgba(2, 6, 14, 0.72), 0 12px 28px -12px rgba(2, 6, 14, 0.5)",
+        "purpose": "Deep structural elevation grounding the 1100px Mac Fan Controller simulator window over obsidian dark slate."
+      },
+      {
+        "name": "shadow-cta",
+        "value": "0 10px 22px -10px rgba(8, 16, 30, 0.34)",
+        "purpose": "Restrained tactile separation beneath primary Cobalt DMG download buttons."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Primary instrument easing for button lifts, nav underlines, FAQ accordion rows, watchdog bar fills, and hero entrance."
+      },
+      {
+        "name": "animate-duration",
+        "value": "0.75s (0.6s fast / 0.41s faster)",
+        "purpose": "Extracted Animate.css v4.1.1 base duration for first-viewport fadeInDown and 95°C watchdog headShake alert."
+      },
+      {
+        "name": "spin-rotor",
+        "value": "spinRotor 0.28s..2.40s linear infinite",
+        "purpose": "Duty-proportional continuous 360-degree rotation on 7-blade SVG turbine rotors inside simulator fan cards."
+      },
+      {
+        "name": "reduced-motion-guard",
+        "value": "@media (prefers-reduced-motion: reduce) -> 1ms keyframes & paused rotors",
+        "purpose": "Clamps Animate.css durations/transitions to 1ms and toggles .fan-rotor.is-paused immediately when reduced motion is requested."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "tablet",
+        "value": "1024px"
+      },
+      {
+        "name": "mobile",
+        "value": "640px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Download CTA Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Cobalt Turbine Blue pill button with stroke download icon and monospace DMG version tag.",
+      "html": "<a class=\"ds-btn-primary\" href=\"#download\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 20h16\"/></svg><span>Download for Mac</span><span class=\"ds-btn-tag\">v1.2.2 · DMG</span></a>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 13px 21px; border-radius: var(--radius-pill, 999px); border: 1px solid transparent; background: var(--cobalt, #0956d6); color: #ffffff; font-family: var(--font-body, 'Manrope', sans-serif); font-size: 15px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; text-decoration: none; cursor: pointer; box-shadow: var(--shadow-cta, 0 10px 22px -10px rgba(8, 16, 30, 0.34)); transition: background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1); } .ds-btn-primary svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; } .ds-btn-primary:hover { background: var(--cobalt-hover, #0747b3); transform: translateY(-1px); } .ds-btn-primary:active { transform: translateY(0) scale(0.985); } .ds-btn-primary:focus-visible { outline: 2px solid var(--cobalt-bright, #3b82f6); outline-offset: 3px; } .ds-btn-tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: rgba(5, 24, 62, 0.38); font-family: var(--font-mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }"
+    },
+    {
+      "name": "Secondary Daylight Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Pure white hairline-bordered pill button for secondary navigation actions on daylight surfaces.",
+      "html": "<a class=\"ds-btn-secondary\" href=\"#simulator\"><span>Open Dashboard Simulator</span><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M5 12h14m-5-5 5 5-5 5\"/></svg></a>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 13px 21px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--seam-light-strong, #b9cce0); background: var(--bg-surface, #ffffff); color: var(--ink-primary, #0b1526); font-family: var(--font-body, 'Manrope', sans-serif); font-size: 15px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; text-decoration: none; cursor: pointer; transition: background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1); } .ds-btn-secondary svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; } .ds-btn-secondary:hover { background: var(--bg-subtle, #eaf1f8); border-color: #93acc8; transform: translateY(-1px); } .ds-btn-secondary:active { transform: translateY(0) scale(0.985); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--cobalt-bright, #3b82f6); outline-offset: 3px; }"
+    },
+    {
+      "name": "Dark Surface Instrument Button",
+      "kind": "button",
+      "refersTo": "button-dark-surface",
+      "description": "Compact elevated dark-slate pill trigger used inside dark workbench and watchdog test benches.",
+      "html": "<button type=\"button\" class=\"ds-btn-dark\">Simulate 95°C Trip</button>",
+      "css": ".ds-btn-dark { display: inline-flex; align-items: center; justify-content: center; padding: 8px 15px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--seam-dark-strong, #32486d); background: var(--bg-panel-elevated, #1c2b45); color: var(--ink-on-dark, #f0f6ff); font-family: var(--font-body, 'Manrope', sans-serif); font-size: 13px; font-weight: 600; line-height: 1.2; cursor: pointer; transition: background-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1); } .ds-btn-dark:hover { background: #243757; border-color: #466596; transform: translateY(-1px); } .ds-btn-dark:active { transform: translateY(0) scale(0.985); } .ds-btn-dark:focus-visible { outline: 2px solid var(--cobalt-bright, #3b82f6); outline-offset: 3px; }"
+    },
+    {
+      "name": "Cooling Preset & Watchdog Pills",
+      "kind": "chip",
+      "refersTo": "chip-preset",
+      "description": "Anodized dark-slate pill selectors showing resting, Cobalt active, and Watchdog Crimson states.",
+      "html": "<div class=\"ds-chip-bar\" role=\"group\" aria-label=\"Cooling presets\"><button type=\"button\" class=\"ds-chip\">Silent</button><button type=\"button\" class=\"ds-chip is-active\">Balanced</button><button type=\"button\" class=\"ds-chip\">Custom Curve</button><button type=\"button\" class=\"ds-chip is-danger\">Trigger 95°C Watchdog</button></div>",
+      "css": ".ds-chip-bar { display: inline-flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--bg-panel-dark, #162238); border: 1px solid var(--seam-dark, #243552); } .ds-chip { padding: 6px 12px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--seam-dark-strong, #32486d); background: var(--bg-anodized, #10192b); color: var(--ink-on-dark-secondary, #b7cae4); font-family: var(--font-body, 'Manrope', sans-serif); font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease; } .ds-chip:hover { color: var(--ink-on-dark, #f0f6ff); border-color: #4b6a9c; } .ds-chip.is-active { background: var(--cobalt, #0956d6); border-color: var(--cobalt-bright, #3b82f6); color: #ffffff; } .ds-chip.is-danger { background: var(--crimson-watchdog, #dc2626); border-color: var(--crimson-bright, #f87171); color: #ffffff; } .ds-chip:focus-visible { outline: 2px solid var(--cobalt-bright, #3b82f6); outline-offset: 2px; }"
+    },
+    {
+      "name": "SMC Sensor Search & Manual RPM Slider",
+      "kind": "input",
+      "refersTo": "input-sensor-search",
+      "description": "Obsidian SMC key filter field paired with the daylight manual target override capsule slider.",
+      "html": "<div class=\"ds-input-stack\"><input type=\"search\" class=\"ds-sensor-search\" placeholder=\"Filter SMC key (e.g. F0Ac, PSTR)...\" aria-label=\"Filter sensors\"><div class=\"ds-slider-box\"><div class=\"ds-slider-head\"><span>Manual Target Override</span><span class=\"ds-mono\">46% · 2,840 RPM</span></div><input type=\"range\" class=\"ds-capsule-range\" min=\"15\" max=\"100\" value=\"46\" aria-label=\"Manual fan duty\"></div></div>",
+      "css": ".ds-input-stack { display: flex; flex-direction: column; gap: 10px; max-width: 320px; } .ds-sensor-search { padding: 6px 12px; border-radius: var(--radius-sm, 8px); border: 1px solid var(--seam-dark-strong, #32486d); background: var(--bg-obsidian, #0a101c); color: var(--ink-on-dark, #f0f6ff); font-family: var(--font-body, 'Manrope', sans-serif); font-size: 12.5px; width: 100%; } .ds-sensor-search::placeholder { color: var(--ink-on-dark-muted, #8ca5c6); } .ds-sensor-search:focus-visible { outline: 2px solid var(--cobalt-bright, #3b82f6); outline-offset: 2px; } .ds-slider-box { padding: 10px 12px; border-radius: var(--radius-md, 12px); background: var(--bg-daylight, #f4f8fc); border: 1px solid var(--seam-light, #d5e1ee); } .ds-slider-head { display: flex; justify-content: space-between; font-family: var(--font-body, 'Manrope', sans-serif); font-size: 12px; font-weight: 600; color: var(--ink-secondary, #2e435e); margin-bottom: 7px; } .ds-mono { font-family: var(--font-mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; } .ds-capsule-range { -webkit-appearance: none; appearance: none; width: 100%; height: 10px; border-radius: 999px; background: linear-gradient(90deg, var(--cobalt, #0956d6) 46%, #d3e0ee 46%); cursor: pointer; } .ds-capsule-range::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #ffffff; border: 2px solid var(--cobalt, #0956d6); box-shadow: 0 2px 6px rgba(11, 21, 38, 0.22); transition: transform 0.15s ease; } .ds-capsule-range::-webkit-slider-thumb:hover { transform: scale(1.08); }"
+    },
+    {
+      "name": "Frosted Navigation Bar & EN/繁 Switcher",
+      "kind": "nav",
+      "description": "58px frosted daylight top bar with left-origin Cobalt underline links and bilingual pill toggle.",
+      "html": "<header class=\"ds-nav\"><div class=\"ds-brand\"><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><rect x=\"1\" y=\"1\" width=\"30\" height=\"30\" rx=\"7\" fill=\"#0c1526\" stroke=\"#253a5e\"/><circle cx=\"16\" cy=\"16\" r=\"5\" fill=\"#18263e\" stroke=\"#22d3ee\" stroke-width=\"1.8\"/></svg><span>CoolMac</span></div><nav class=\"ds-nav-links\" aria-label=\"Demo\"><a href=\"#sim\" class=\"is-active\">Live Simulator</a><a href=\"#cap\">Capabilities</a><a href=\"#smc\">Safety &amp; SMC</a></nav><div class=\"ds-lang-switch\" role=\"group\" aria-label=\"Language\"><button type=\"button\" class=\"ds-lang-btn is-active\">EN</button><button type=\"button\" class=\"ds-lang-btn\">繁</button></div></header>",
+      "css": ".ds-nav { display: flex; align-items: center; gap: 20px; height: 58px; padding: 0 18px; border-radius: 12px; background: rgba(255, 255, 255, 0.92); backdrop-filter: saturate(180%) blur(18px); border: 1px solid var(--seam-light, #d5e1ee); font-family: var(--font-body, 'Manrope', sans-serif); } .ds-brand { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-display, 'Sora', sans-serif); font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink-primary, #0b1526); } .ds-brand svg { width: 26px; height: 26px; } .ds-nav-links { display: flex; align-items: center; gap: 18px; } .ds-nav-links a { position: relative; font-size: 13.5px; font-weight: 600; color: var(--ink-secondary, #2e435e); text-decoration: none; padding: 6px 0; } .ds-nav-links a::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--cobalt, #0956d6); transform: scaleX(0); transform-origin: left center; transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); } .ds-nav-links a:hover, .ds-nav-links a.is-active { color: var(--ink-primary, #0b1526); } .ds-nav-links a:hover::after, .ds-nav-links a.is-active::after { transform: scaleX(1); } .ds-lang-switch { margin-left: auto; display: inline-flex; padding: 2px; border-radius: 999px; background: var(--bg-subtle, #eaf1f8); border: 1px solid var(--seam-light, #d5e1ee); } .ds-lang-btn { border: 0; background: transparent; color: var(--ink-muted, #475e7b); font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; cursor: pointer; } .ds-lang-btn.is-active { background: #ffffff; color: var(--ink-primary, #0b1526); }"
+    },
+    {
+      "name": "Fan Unit Telemetry Card",
+      "kind": "card",
+      "refersTo": "card-workbench-dark",
+      "description": "Machined dark-slate simulator card pairing a 7-blade cyan turbine rotor with tabular SMC RPM and duty bar.",
+      "html": "<div class=\"ds-fan-card\"><div class=\"ds-rotor-well\" aria-hidden=\"true\"><svg class=\"ds-rotor\" viewBox=\"0 0 100 100\"><g fill=\"currentColor\"><path d=\"M50 12c9 0 15 9 11 22l-7 10-8-3c-2-11 0-29 4-29z\"/><path d=\"M50 12c9 0 15 9 11 22l-7 10-8-3c-2-11 0-29 4-29z\" transform=\"rotate(51.4 50 50)\"/><path d=\"M50 12c9 0 15 9 11 22l-7 10-8-3c-2-11 0-29 4-29z\" transform=\"rotate(102.8 50 50)\"/><path d=\"M50 12c9 0 15 9 11 22l-7 10-8-3c-2-11 0-29 4-29z\" transform=\"rotate(154.3 50 50)\"/><path d=\"M50 12c9 0 15 9 11 22l-7 10-8-3c-2-11 0-29 4-29z\" transform=\"rotate(205.7 50 50)\"/><path d=\"M50 12c9 0 15 9 11 22l-7 10-8-3c-2-11 0-29 4-29z\" transform=\"rotate(257.1 50 50)\"/><path d=\"M50 12c9 0 15 9 11 22l-7 10-8-3c-2-11 0-29 4-29z\" transform=\"rotate(308.6 50 50)\"/></g><circle cx=\"50\" cy=\"50\" r=\"13\" fill=\"#0a101c\" stroke=\"#22d3ee\" stroke-width=\"3\"/></svg></div><div class=\"ds-fan-meta\"><div class=\"ds-fan-top\"><strong>Left Exhaust Fan</strong><span class=\"ds-rpm\">2,810 RPM</span></div><div class=\"ds-fan-sub\"><span>F0Ac · Min 1,200</span><span>F0Tg: 2,850 · Max 6,100</span></div><div class=\"ds-duty-bar\"><span></span></div></div></div>",
+      "css": ".ds-fan-card { padding: 14px; border-radius: var(--radius-card, 14px); background: var(--bg-panel-dark, #162238); border: 1px solid var(--seam-dark, #243552); display: flex; align-items: center; gap: 14px; max-width: 390px; font-family: var(--font-body, 'Manrope', sans-serif); } .ds-rotor-well { width: 62px; height: 62px; border-radius: 50%; background: var(--bg-obsidian, #0a101c); border: 1px solid var(--seam-dark-strong, #32486d); display: grid; place-items: center; flex-shrink: 0; } .ds-rotor { width: 46px; height: 46px; color: var(--cyan-bright, #22d3ee); } .ds-fan-meta { flex: 1; min-width: 0; } .ds-fan-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; } .ds-fan-top strong { font-size: 13.5px; color: var(--ink-on-dark, #f0f6ff); } .ds-rpm { font-family: var(--font-mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 700; color: var(--cyan-bright, #22d3ee); } .ds-fan-sub { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-family: var(--font-mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--ink-on-dark-muted, #8ca5c6); } .ds-duty-bar { height: 6px; margin-top: 9px; border-radius: 999px; background: var(--bg-obsidian, #0a101c); overflow: hidden; } .ds-duty-bar span { display: block; height: 100%; width: 46%; border-radius: inherit; background: linear-gradient(90deg, var(--cobalt-bright, #3b82f6), var(--cyan-bright, #22d3ee)); }"
+    },
+    {
+      "name": "Oscilloscope 4-Point Curve Bench",
+      "kind": "custom",
+      "description": "Calibrated obsidian SVG graticule with cyan piecewise fan curve, amber operating cursor, and 95°C crimson watchdog limit.",
+      "html": "<div class=\"ds-curve-bench\"><svg viewBox=\"0 0 360 150\" role=\"img\" aria-label=\"4-point fan curve oscilloscope\"><line x1=\"36\" y1=\"20\" x2=\"342\" y2=\"20\" stroke=\"rgba(140,165,198,0.16)\"/><line x1=\"36\" y1=\"72\" x2=\"342\" y2=\"72\" stroke=\"rgba(140,165,198,0.16)\"/><line x1=\"36\" y1=\"124\" x2=\"342\" y2=\"124\" stroke=\"rgba(140,165,198,0.16)\"/><line x1=\"320\" y1=\"20\" x2=\"320\" y2=\"124\" stroke=\"rgba(248,113,113,0.55)\" stroke-width=\"1.25\" stroke-dasharray=\"4 4\"/><path d=\"M 36 108 L 88 108 L 158 82 L 242 46 L 300 20 L 342 20 L 342 124 L 36 124 Z\" fill=\"rgba(34,211,238,0.14)\"/><path d=\"M 36 108 L 88 108 L 158 82 L 242 46 L 300 20 L 342 20\" fill=\"none\" stroke=\"#22d3ee\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><line x1=\"154\" y1=\"20\" x2=\"154\" y2=\"124\" stroke=\"rgba(245,158,11,0.65)\" stroke-dasharray=\"3 3\"/><circle cx=\"154\" cy=\"83\" r=\"5\" fill=\"#f59e0b\" stroke=\"#0a101c\" stroke-width=\"2\"/><rect x=\"115\" y=\"54\" width=\"78\" height=\"20\" rx=\"5\" fill=\"#0d1729\" stroke=\"rgba(245,158,11,0.85)\"/><text x=\"154\" y=\"68\" text-anchor=\"middle\" fill=\"#f0f6ff\" font-family=\"JetBrains Mono, monospace\" font-size=\"11\" font-weight=\"700\">54°C · 46%</text><circle class=\"ds-node\" cx=\"88\" cy=\"108\" r=\"6\"/><circle class=\"ds-node\" cx=\"158\" cy=\"82\" r=\"6\"/><circle class=\"ds-node\" cx=\"242\" cy=\"46\" r=\"6\"/><circle class=\"ds-node\" cx=\"300\" cy=\"20\" r=\"6\"/><text x=\"320\" y=\"142\" text-anchor=\"middle\" fill=\"#f87171\" font-family=\"JetBrains Mono, monospace\" font-size=\"11.5\" font-weight=\"700\">95°C</text></svg></div>",
+      "css": ".ds-curve-bench { padding: 12px; border-radius: var(--radius-card, 14px); background: var(--bg-obsidian, #0a101c); border: 1px solid var(--seam-dark, #243552); max-width: 390px; } .ds-curve-bench svg { width: 100%; height: auto; display: block; } .ds-node { fill: var(--bg-obsidian, #0a101c); stroke: var(--cyan-bright, #22d3ee); stroke-width: 2.5; cursor: grab; transition: fill 0.15s ease; } .ds-node:hover { fill: var(--cyan-bright, #22d3ee); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Calibrated Silicon Bench",
+    "overview": "CoolMac's visual language treats a macOS utility landing page as a live hardware instrument bench rather than a marketing brochure. Every screen balances editorial Apple-native clarity on crisp daylight silver-ice surfaces with deep, machined anodized dark-slate stages where visitors operate real-time simulations of the `status-trio` menu bar renderer, `MenuBarPopupView`, 4-point piecewise temperature-to-duty curves, and AppleSMC power Sankey rails. Density is disciplined and high-signal: marketing prose stays tight and scannable while telemetry panes pack authentic four-character SMC register keys, tachometers, and wattage rails into 1px hairline-seamed compartments.\n\nTypography, color, and motion reinforce hardware honesty across both English (`en`) and Traditional Chinese (`zh-Hant`). Self-hosted `Sora` headlines open directly without decorative eyebrow kickers or gradient text; `Manrope` carries bilingual interface copy smoothly into `PingFang TC` fallbacks; and `JetBrains Mono` locks every live RPM, watt, Celsius reading, and SHA-256 digest onto tabular columns so updating telemetry never jitters.\n\nMotion behaves like physical instrumentation rather than page theater. First-viewport hero stages settle once via extracted `Animate.css` v4.1.1 `fadeInDown` (`0.6s`–`0.75s`, `cubic-bezier(0.16, 1, 0.3, 1)`), interactive controls snap along `--ease-out-expo` (`0.18s`–`0.28s`), 7-blade turbine SVGs spin at duty-proportional linear periods (`0.28s` to `2.40s`), and `headShake` fires strictly when the `95°C` safety watchdog trips. Under `prefers-reduced-motion: reduce`, keyframe durations clamp to `1ms` and fan rotors pause cleanly in place.",
+    "keyCharacteristics": [
+      "Alternating daylight silver-ice (`#f4f8fc`) editorial sections and machined obsidian/anodized dark-slate (`#0a101c` / `#10192b`) telemetry stages.",
+      "1px solid hairline panel seams (`#d5e1ee` light / `#243552` dark) over tonal surface steps, reserving drop shadows strictly for floating macOS window chrome and primary CTAs.",
+      "Calibrated signal palette drawn from CoolMac's turbine icon and `TrioMenuBarIconRenderer`: Cobalt Turbine Blue (`#0956d6`), Electric Hub Cyan (`#22d3ee` / `#0ca6c2`), Emerald Charge (`#15803d`), and Watchdog Amber/Crimson (`#f59e0b` / `#dc2626`).",
+      "Self-hosted variable Latin WOFF2 trio (`Sora`, `Manrope`, `JetBrains Mono`) paired with native macOS Traditional Chinese (`PingFang TC`) metrics for zero-reflow `EN` / `繁` live switching.",
+      "Zero-eyebrow section openings, zero gradient text, and tabular zero-ligature monospace restricted strictly to hardware keys, live readouts, and CLI commands."
+    ],
+    "rules": [
+      {
+        "name": "The Alternating Polarity Rule",
+        "body": "Full-bleed sections alternate deliberately between daylight silver-ice (`#f4f8fc` / `#ffffff`) for architectural explanation, setup, and FAQ, and obsidian dark slate (`#0a101c` / `#10192b`) for live telemetry operation (`#simulator`) and binary verification (`#download`).",
+        "section": "colors"
+      },
+      {
+        "name": "The Override-Only Cyan Rule",
+        "body": "Electric Cyan (`#22d3ee` / `#0ca6c2`) denotes active manual fan control, custom curve geometry, and AppleSMC telemetry keys; it never replaces Cobalt Turbine Blue (`#0956d6`) on primary download or navigation CTAs.",
+        "section": "colors"
+      },
+      {
+        "name": "The Hardware Threshold Rule",
+        "body": "Amber (`#f59e0b`) and Watchdog Crimson (`#dc2626` / `#f87171`) are reserved strictly for live operating-point cursors, elevated silicon temperatures (`>= 76°C` and `>= 90°C`), and the `95°C` hardware safety trip — never for marketing badges or decorative accents.",
+        "section": "colors"
+      },
+      {
+        "name": "The Strict Register Mono Rule",
+        "body": "`JetBrains Mono` (`tabular-nums`, `ligatures: none`) appears exclusively on SMC keys, live numeric telemetry, version/privilege pills, numbered step badges, and terminal commands — never on prose paragraphs, navigation links, or section headings.",
+        "section": "typography"
+      },
+      {
+        "name": "The Zero-Eyebrow Opening Rule",
+        "body": "Every hero and section header opens directly with its `Sora` `h1` or `h2`; uppercase kicker pills or decorative eyebrows above headings are forbidden.",
+        "section": "typography"
+      },
+      {
+        "name": "The Bilingual Metric Parity Rule",
+        "body": "Every `Sora` and `Manrope` declaration includes `PingFang TC`, `Hiragino Sans CNS`, and `Microsoft JhengHei` ahead of generic system fallbacks so switching live between `EN` and `繁` (`zh-Hant`) keeps button heights, sidebar tabs, and `58ch`–`66ch` measure caps intact without horizontal overflow.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Seam Over Ghost-Shadow Rule",
+        "body": "Content cards, Bento panels, fan cards, curve editors, and CLI blocks never carry `box-shadow`; hierarchy inside sections is built exclusively by stepping background lightness (`#ffffff` -> `#f4f8fc` -> `#eaf1f8` in light; `#0a101c` -> `#10192b` -> `#162238` -> `#1c2b45` in dark) across `1px solid` seams (`#d5e1ee` / `#243552`).",
+        "section": "elevation"
+      },
+      {
+        "name": "The Frosted Chrome Rule",
+        "body": "Translucent `backdrop-filter` (`saturate(180%) blur(18px)` on `.site-header` and `blur(20px)` on `.mobile-drawer`) is reserved strictly for fixed top navigation chrome, never applied as decorative glassmorphism on feature cards.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do alternate daylight silver-ice (`#f4f8fc` / `#ffffff`) editorial bands with obsidian/anodized dark slate (`#0a101c` / `#10192b`) telemetry stages, separating every internal card and row with `1px solid` hairline seams (`#d5e1ee` light, `#243552` dark).",
+      "Do set every AppleSMC register key (`F0Ac`, `PSTR`, `PHPC`, `B0AV`), RPM, watt, Celsius value, and CLI command in `JetBrains Mono` with `font-variant-numeric: tabular-nums` and `font-variant-ligatures: none`.",
+      "Do reserve Cobalt Turbine Blue (`#0956d6`) for primary CTAs and selected preset states, Electric Cyan (`#22d3ee` / `#0ca6c2`) for active manual overrides and curve/SMC instrumentation, and Amber/Crimson (`#f59e0b` / `#dc2626`) strictly for thermal thresholds and the `95°C` safety watchdog.",
+      "Do test every layout, button pill, simulator tab, and tabular readout in both `en` and `zh-Hant` (`繁體中文`) with `PingFang TC` fallbacks active so live language toggling causes zero horizontal overflow or height jump.",
+      "Do honor `prefers-reduced-motion: reduce` by clamping `Animate.css` entrance/alert keyframes to `1ms` and pausing `.fan-rotor` SVG spin animations immediately."
+    ],
+    "donts": [
+      "Don't place uppercase eyebrow pills or kicker labels above `h1` or `h2` headings; open sections directly with balanced `Sora` display type.",
+      "Don't apply CSS gradient fills to text (`background-clip: text`); reserve gradients strictly for functional telemetry bars (`.capsule-range`, `.fan-duty-bar`, `.wd-fill`), Sankey power flows, and the subtle `11%`-alpha hero stage wash.",
+      "Don't put drop shadows or translucent `backdrop-filter` blur on Bento feature panels, KPI tiles, or terminal cards; window shadows belong exclusively to floating macOS chrome (`.macos-menubar`, `.popover-window`, `.sim-window`, `.toast`) and `.btn-primary`.",
+      "Don't use `JetBrains Mono` for body paragraphs, card titles, or marketing navigation, and don't allow proportional numerals on live-updating sensor readouts.",
+      "Don't introduce external font CDNs, icon font packages, or heavy UI frameworks that break CoolMac's zero-dependency static bundle."
+    ]
+  }
+}

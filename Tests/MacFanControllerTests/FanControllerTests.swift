@@ -1,0 +1,969 @@
+import XCTest
+import SwiftUI
+import AppKit
+@testable import MacFanController
+
+final class FanControllerTests: XCTestCase {
+    private var savedSharedSelection: ActivePresetSelection = .builtin(.auto)
+    private var savedSharedManualRPM: [Int: Float] = [:]
+    private var savedSharedMenuBar: MenuBarDisplaySettings = MenuBarDisplaySettings()
+    private var savedSharedPowerAutomation: PowerSourceAutomationSettings = PowerSourceAutomationSettings()
+
+    override func setUp() {
+        super.setUp()
+        savedSharedSelection = FanPresetManager.shared.activeSelection
+        savedSharedManualRPM = FanPresetManager.shared.savedManualRPM
+        savedSharedMenuBar = FanPresetManager.shared.menuBarSettings
+        savedSharedPowerAutomation = FanPresetManager.shared.powerAutomation
+    }
+
+    override func tearDown() {
+        FanPresetManager.shared.setActiveSelection(savedSharedSelection)
+        FanPresetManager.shared.saveManualRPM(savedSharedManualRPM)
+        FanPresetManager.shared.saveMenuBarSettings(savedSharedMenuBar)
+        FanPresetManager.shared.savePowerAutomation(savedSharedPowerAutomation)
+        FanSimulationService.shared.resetAllToAuto()
+        super.tearDown()
+    }
+
+    func testSMCKeyDataStructSize() {
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.size, 80)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.stride, 80)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.key), 0)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.vers), 4)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.pLimitData), 12)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.keyInfo), 28)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.result), 40)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.status), 41)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.data8), 42)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.data32), 44)
+        XCTAssertEqual(MemoryLayout<SMCKeyData_t>.offset(of: \.bytes), 48)
+    }
+
+    func testFourCharCodeConversion() {
+        let smc = SMCService.shared
+        let fnum = smc.fourCharCode("FNum")
+        XCTAssertEqual(fnum, 0x464E756D)
+        XCTAssertEqual(smc.stringFromFourCharCode(fnum), "FNum")
+
+        let tp09 = smc.fourCharCode("Tp09")
+        XCTAssertEqual(smc.stringFromFourCharCode(tp09), "Tp09")
+    }
+
+    func testSMCReopenAfterCloseDoesNotDeadlock() {
+        let smc = SMCService.shared
+        smc.close()
+        // Previously deadlocked on non-recursive NSLock when callSMC() invoked open()
+        let count = smc.readFanCount()
+        XCTAssertGreaterThanOrEqual(count, 0)
+        let snapshot = smc.readSnapshot()
+        XCTAssertEqual(snapshot.fans.count, count)
+    }
+
+    func testRepeatedThermalSensorReadsMemoryStability() {
+        let smc = SMCService.shared
+        for _ in 0..<50 {
+            autoreleasepool {
+                let sensors = smc.readThermalSensors()
+                XCTAssertGreaterThanOrEqual(sensors.count, 0)
+            }
+        }
+    }
+
+    func testCustomCurveInterpolation() {
+        let points = [
+            CurveControlPoint(temperature: 40.0, rpmPercentage: 10.0),
+            CurveControlPoint(temperature: 60.0, rpmPercentage: 40.0),
+            CurveControlPoint(temperature: 80.0, rpmPercentage: 70.0),
+            CurveControlPoint(temperature: 100.0, rpmPercentage: 100.0)
+        ]
+        let curve = CustomCurvePreset(name: "Test Curve", sensorBinding: .cpuAverage, controlPoints: points)
+
+        let below = curve.targetPercentage(for: 25.0)
+        XCTAssertEqual(below, 10.0, accuracy: 0.001)
+
+        let mid = curve.targetPercentage(for: 50.0)
+        XCTAssertEqual(mid, 25.0, accuracy: 0.001)
+
+        let exact = curve.targetPercentage(for: 80.0)
+        XCTAssertEqual(exact, 70.0, accuracy: 0.001)
+
+        let above = curve.targetPercentage(for: 110.0)
+        XCTAssertEqual(above, 100.0, accuracy: 0.001)
+
+        let nanVal = curve.targetPercentage(for: .nan)
+        XCTAssertEqual(nanVal, 0.0, accuracy: 0.001)
+    }
+
+    func testBuiltinPresetsEvaluation() {
+        let fan = FanInfo(
+            id: 0,
+            name: "Test Fan",
+            currentRPM: 2000.0,
+            minRPM: 1200.0,
+            maxRPM: 6000.0,
+            targetRPM: 2000.0,
+            mode: .auto
+        )
+
+        let sensor = ThermalSensor(id: "cpu", name: "CPU", temperature: 50.0, category: .cpu)
+        let snapshot = TelemetrySnapshot(fans: [fan], sensors: [sensor])
+        let manager = FanPresetManager.shared
+
+        let autoRes = manager.evaluateTargetRPM(for: fan, snapshot: snapshot, selection: .builtin(.auto))
+        XCTAssertEqual(autoRes.mode, .auto)
+
+        let maxRes = manager.evaluateTargetRPM(for: fan, snapshot: snapshot, selection: .builtin(.max))
+        XCTAssertEqual(maxRes.mode, .manual)
+        XCTAssertEqual(maxRes.targetRPM, 6000.0)
+    }
+
+    func testSimulationPhysicsRamp() {
+        let sim = FanSimulationService.shared
+        sim.resetAllToAuto()
+        sim.setTargetRPM(fanIndex: 0, rpm: 5000.0)
+        let initialRPM = sim.readFans()[0].currentRPM
+
+        sim.updatePhysics(deltaTime: 1.0)
+        let steppedRPM = sim.readFans()[0].currentRPM
+
+        XCTAssertGreaterThan(steppedRPM, initialRPM)
+        XCTAssertLessThanOrEqual(steppedRPM, 5000.0)
+    }
+
+    func testSafetyWatchdogCriticalTemp() {
+        let suiteName = "com.coolmac.tests.watchdog.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+        vm.isAuthorized = true
+        vm.pollTelemetry()
+
+        // 1. Already in Auto mode at critical temp: should NOT spuriously trip
+        vm.selectPreset(.builtin(.auto))
+        vm.cpuTemperature = 96.5
+        vm.checkSafetyWatchdog()
+        XCTAssertFalse(vm.isSafetyTripped)
+        XCTAssertEqual(vm.activeSelection, .builtin(.auto))
+
+        // 2. Max mode (100% cooling) at critical temp: should NOT downgrade cooling
+        vm.selectPreset(.builtin(.max))
+        vm.cpuTemperature = 96.5
+        vm.checkSafetyWatchdog()
+        XCTAssertFalse(vm.isSafetyTripped)
+        XCTAssertEqual(vm.activeSelection, .builtin(.max))
+
+        // 3. Silent mode at critical temp with fans below 85%: MUST trip and restore Auto
+        vm.selectPreset(.builtin(.silent))
+        XCTAssertEqual(vm.activeSelection, .builtin(.silent))
+
+        vm.cpuTemperature = 96.5
+        vm.checkSafetyWatchdog()
+
+        XCTAssertTrue(vm.isSafetyTripped)
+        XCTAssertEqual(vm.activeSelection, .builtin(.auto))
+
+        // 4. Cool down below 88°C clears watchdog
+        vm.cpuTemperature = 85.0
+        vm.checkSafetyWatchdog()
+        XCTAssertFalse(vm.isSafetyTripped)
+        XCTAssertNil(vm.safetyMessage)
+    }
+
+    func testCodablePresetPersistence() throws {
+        let preset = CustomCurvePreset(
+            name: "Extreme Render",
+            sensorBinding: .gpuPeak,
+            controlPoints: [
+                CurveControlPoint(temperature: 35.0, rpmPercentage: 20.0),
+                CurveControlPoint(temperature: 55.0, rpmPercentage: 50.0),
+                CurveControlPoint(temperature: 70.0, rpmPercentage: 80.0),
+                CurveControlPoint(temperature: 85.0, rpmPercentage: 100.0)
+            ],
+            isLinked: true
+        )
+
+        let encoder = JSONEncoder()
+        let data = try encoder.encode(preset)
+        let decoder = JSONDecoder()
+        let decoded = try decoder.decode(CustomCurvePreset.self, from: data)
+
+        XCTAssertEqual(decoded.name, "Extreme Render")
+        XCTAssertEqual(decoded.sensorBinding, .gpuPeak)
+        XCTAssertEqual(decoded.controlPoints.count, 4)
+        XCTAssertEqual(decoded.controlPoints[0].temperature, 35.0)
+        XCTAssertEqual(decoded.controlPoints[3].rpmPercentage, 100.0)
+
+        // Verify out-of-range JSON values are clamped on decode
+        let outOfRangeJSON = #"{"id":"00000000-0000-0000-0000-000000000001","temperature":-50.0,"rpmPercentage":250.0}"#.data(using: .utf8)!
+        let clampedPoint = try decoder.decode(CurveControlPoint.self, from: outOfRangeJSON)
+        XCTAssertEqual(clampedPoint.temperature, 20.0)
+        XCTAssertEqual(clampedPoint.rpmPercentage, 100.0)
+    }
+
+    func testIsolatedPresetManagerManualRPMPersistence() {
+        let suiteName = "com.coolmac.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let mgr = FanPresetManager(userDefaults: defaults)
+        mgr.saveManualRPM([0: 3800.0, 1: 4100.0])
+        mgr.setActiveSelection(.manualFixed)
+
+        let reloaded = FanPresetManager(userDefaults: defaults)
+        XCTAssertEqual(reloaded.activeSelection, .manualFixed)
+        XCTAssertEqual(reloaded.savedManualRPM[0], 3800.0)
+        XCTAssertEqual(reloaded.savedManualRPM[1], 4100.0)
+    }
+
+    func testTelemetrySnapshotSensorCategorization() {
+        let sensors = [
+            ThermalSensor(id: "cpu_0", name: "CPU Core 0", temperature: 60.0, category: .cpu),
+            ThermalSensor(id: "cpu_1", name: "CPU Core 1", temperature: 70.0, category: .cpu),
+            ThermalSensor(id: "gpu_0", name: "GPU Matrix", temperature: 65.0, category: .gpu),
+            ThermalSensor(id: "gpu_outlier", name: "GPU Sentinel", temperature: 132.0, category: .gpu),
+            ThermalSensor(id: "ane_0", name: "Neural Engine", temperature: 52.0, category: .ane),
+            ThermalSensor(id: "ane_outlier", name: "ANE Sentinel", temperature: 130.0, category: .ane)
+        ]
+        let snapshot = TelemetrySnapshot(fans: [], sensors: sensors)
+
+        XCTAssertEqual(snapshot.cpuTemperature, 65.0, accuracy: 0.01)
+        XCTAssertEqual(snapshot.gpuTemperature, 65.0, accuracy: 0.01)
+        XCTAssertEqual(snapshot.aneTemperature, 52.0, accuracy: 0.01)
+    }
+
+    func testAsymmetricLinkedManualRPMAndZeroRPMClamping() {
+        let suiteName = "com.coolmac.tests.legacy.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+
+        // Inject asymmetric dual fans at 0 RPM idle (typical Apple Silicon MacBook Pro)
+        vm.fans = [
+            FanInfo(id: 0, name: "Left Fan", currentRPM: 0.0, minRPM: 2000.0, maxRPM: 6000.0, targetRPM: 0.0, mode: .auto),
+            FanInfo(id: 1, name: "Right Fan", currentRPM: 0.0, minRPM: 2500.0, maxRPM: 7500.0, targetRPM: 0.0, mode: .auto)
+        ]
+        vm.isLinkedManualControl = true
+
+        // Setting Fan 0 to 50% (4000 RPM) should proportionally map Fan 1 to 50% (5000 RPM)
+        vm.setManualRPM(fanIndex: 0, rpm: 4000.0)
+        XCTAssertEqual(vm.manualRPM[0] ?? 0, 4000.0, accuracy: 1.0)
+        XCTAssertEqual(vm.manualRPM[1] ?? 0, 5000.0, accuracy: 1.0)
+    }
+
+    func testBalancedAndTurboCurveInterpolation() {
+        let fan = FanInfo(
+            id: 0,
+            name: "Main Fan",
+            currentRPM: 2000.0,
+            minRPM: 1000.0,
+            maxRPM: 5000.0,
+            targetRPM: 2000.0,
+            mode: .auto
+        )
+
+        let manager = FanPresetManager.shared
+
+        let coldSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 40.0, category: .cpu)])
+        let coldRes = manager.evaluateTargetRPM(for: fan, snapshot: coldSnap, selection: .builtin(.balanced))
+        XCTAssertEqual(coldRes.targetRPM, 1000.0)
+
+        let hotSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 85.0, category: .cpu)])
+        let hotRes = manager.evaluateTargetRPM(for: fan, snapshot: hotSnap, selection: .builtin(.balanced))
+        XCTAssertEqual(hotRes.targetRPM, 4200.0)
+
+        let turboSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 65.0, category: .cpu)])
+        let turboRes = manager.evaluateTargetRPM(for: fan, snapshot: turboSnap, selection: .builtin(.turbo))
+        XCTAssertEqual(turboRes.targetRPM, 4400.0)
+    }
+
+    func testPrivilegedWriterHelperResolution() {
+        let writer = PrivilegedSMCWriter.shared
+        let path = writer.resolveHelperBinaryPath()
+        XCTAssertNotNil(path, "MacFanHelper binary should be discoverable")
+        if let p = path {
+            XCTAssertTrue(FileManager.default.isExecutableFile(atPath: p))
+        }
+    }
+
+    func testPrivilegeStatusLogic() {
+        let writer = PrivilegedSMCWriter.shared
+        let status = writer.checkPrivilegeStatus()
+        if geteuid() == 0 {
+            XCTAssertEqual(status, .directRoot)
+            XCTAssertTrue(writer.canControlHardware)
+        } else {
+            if writer.canControlHardware {
+                XCTAssertEqual(status, .privilegedHelper)
+            } else {
+                XCTAssertEqual(status, .unauthorized)
+            }
+        }
+    }
+
+    func testViewModelPrivilegeAndSimulationToggle() {
+        let suiteName = "com.coolmac.tests.legacy.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+
+        let initialSimulated = vm.isSimulatedMode
+        if !initialSimulated && !vm.isAuthorized {
+            XCTAssertEqual(vm.privilegeStatus, .unauthorized)
+        }
+
+        vm.toggleSimulationMode()
+        XCTAssertEqual(vm.isSimulatedMode, !initialSimulated)
+        if vm.isSimulatedMode {
+            XCTAssertEqual(vm.privilegeStatus, .simulationOnly)
+            XCTAssertTrue(vm.isAuthorized)
+        }
+
+        vm.toggleSimulationMode()
+        XCTAssertEqual(vm.isSimulatedMode, initialSimulated)
+    }
+
+    func testSliderSyncAcrossPresetsAndMenuBarDisplayFormatting() {
+        let suiteName = "com.coolmac.tests.menubar.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+        vm.pollTelemetry()
+
+        // Selecting Max (Full Blast) must immediately sync both fan slider values to maxRPM
+        vm.selectPreset(.builtin(.max))
+        for fan in vm.fans {
+            XCTAssertEqual(vm.sliderRPM(for: fan), Double(fan.maxRPM), accuracy: 0.5)
+        }
+
+        // Selecting Silent must immediately sync both fan slider values to minRPM + 300
+        vm.selectPreset(.builtin(.silent))
+        for fan in vm.fans {
+            XCTAssertEqual(vm.sliderRPM(for: fan), Double(fan.minRPM + 300.0), accuracy: 0.5)
+        }
+
+        // Menu bar display customization: percentage only, percentage + CPU, and empty-guard fallback
+        vm.fans = [
+            FanInfo(id: 0, name: "Left", currentRPM: 6800.0, minRPM: 2300.0, maxRPM: 6800.0, targetRPM: 6800.0, mode: .manual),
+            FanInfo(id: 1, name: "Right", currentRPM: 6800.0, minRPM: 2300.0, maxRPM: 6800.0, targetRPM: 6800.0, mode: .manual)
+        ]
+        vm.cpuTemperature = 59.0
+        vm.gpuTemperature = 56.0
+
+        vm.updateMenuBarSettings(MenuBarDisplaySettings(
+            showIcon: true,
+            showPercentage: true,
+            showRPM: false,
+            showCPUTemp: false,
+            showGPUTemp: false
+        ))
+        XCTAssertEqual(vm.menuBarLabelText, "100%")
+
+        vm.updateMenuBarSettings(MenuBarDisplaySettings(
+            showIcon: true,
+            showPercentage: true,
+            showRPM: false,
+            showCPUTemp: true,
+            showGPUTemp: false
+        ))
+        XCTAssertEqual(vm.menuBarLabelText, "100% • 59°C")
+
+        // Turning everything off automatically keeps showIcon = true so menu bar item stays clickable
+        vm.updateMenuBarSettings(MenuBarDisplaySettings(
+            showIcon: false,
+            showPercentage: false,
+            showRPM: false,
+            showCPUTemp: false,
+            showGPUTemp: false
+        ))
+        XCTAssertTrue(vm.menuBarSettings.showIcon)
+        XCTAssertEqual(vm.menuBarLabelText, "")
+    }
+
+    func testBatteryTelemetryParserAndSystemProfilerJSON() throws {
+        let sampleRegistry: [String: Any] = [
+            "DesignCapacity": 6075,
+            "AppleRawMaxCapacity": 5770,
+            "BatteryHealth": "Good",
+            "PermanentFailureStatus": 0
+        ]
+        let cap = BatteryTelemetryParser.parseCapacity(registry: sampleRegistry)
+        XCTAssertEqual(cap.designMAh, 6075)
+        XCTAssertEqual(cap.maximumMAh, 5770)
+        XCTAssertEqual(cap.healthPercent ?? 0, 5770.0 / 6075.0 * 100.0, accuracy: 0.05)
+        XCTAssertEqual(BatteryTelemetryParser.parseCondition(registry: sampleRegistry), .normal)
+
+        let spJSON = """
+        {
+          "SPPowerDataType": [
+            {
+              "sppower_battery_health_info": {
+                "sppower_battery_health": "Normal",
+                "sppower_battery_health_maximum_capacity": "96%",
+                "sppower_battery_cycle_count": 112
+              }
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let parsedSP = BatteryTelemetryParser.parseSystemProfiler(jsonData: spJSON)
+        XCTAssertEqual(parsedSP.condition, .normal)
+        XCTAssertEqual(parsedSP.maximumCapacityPercent, 96.0)
+        XCTAssertEqual(parsedSP.cycleCount, 112)
+
+        // Verify USB topology excludes Hub (0x09), Billboard (0x11), and charging sink port
+        let port1 = USBPortTopologySnapshot.PortNode(portDescription: "Port-USB-C@1", portNumber: 1, typeDescription: "USB-C")
+        let port2 = USBPortTopologySnapshot.PortNode(portDescription: "Port-USB-C@2", portNumber: 2, typeDescription: "Thunderbolt / USB 4")
+        let devices = [
+            USBPortTopologySnapshot.DeviceNode(portDescription: "Port-USB-C@2", name: "USB3.2 Hub", deviceClass: 0x09, locationID: 100),
+            USBPortTopologySnapshot.DeviceNode(portDescription: "Port-USB-C@2", name: "Billboard", deviceClass: 0x11, locationID: 101),
+            USBPortTopologySnapshot.DeviceNode(portDescription: "Port-USB-C@2", name: "Portable SSD", deviceClass: 0x00, locationID: 102)
+        ]
+        let topo = USBPortTopologySnapshot.make(usbCPorts: [port1, port2], devices: devices, inputPort: port1)
+        XCTAssertEqual(topo.inputChannel, 1)
+        XCTAssertEqual(topo.name(forChannel: 2), "Portable SSD")
+
+        let rails = SMCPortOutputRails.measured(
+            rails: [
+                SMCPortRail(channel: 1, watts: 40.0), // Sink port: must be excluded
+                SMCPortRail(channel: 2, watts: 4.0)   // 4.0 W accessory output
+            ],
+            readAt: Date()
+        )
+        let resolvedUSB = BatteryTelemetryParser.resolveUSBPorts(portRails: rails, registry: [:], topology: topo)
+        XCTAssertNotNil(resolvedUSB)
+        XCTAssertEqual(resolvedUSB?.ports.count, 1)
+        XCTAssertEqual(resolvedUSB?.ports.first?.displayLabel, "Portable SSD")
+        XCTAssertEqual(resolvedUSB?.totalWatts ?? 0, 4.0, accuracy: 0.01)
+    }
+
+    func testPowerFlowDiagramResidualAndBranches() {
+        let chargingBattery = BatteryStateSnapshot(
+            isPresent: true,
+            percentage: 78,
+            isCharging: true,
+            isCharged: false,
+            isConnectedToPower: true
+        )
+        let acPower = PowerTelemetrySnapshot(
+            systemWatts: 22.0,
+            adapterInputWatts: 45.0,
+            batteryVolts: 12.0,
+            batteryAmps: 1.5, // +18.0 W charging
+            displayWatts: 4.5,
+            socPackageWatts: 11.2,
+            usbOutputWatts: 2.5,
+            usbPorts: [USBPortPower(channel: 2, watts: 2.5, deviceName: "YubiKey")],
+            adapterRatedWatts: 67,
+            chargingPortType: "MagSafe 3"
+        )
+
+        let acFlow = PowerFlowDiagramState.resolve(battery: chargingBattery, power: acPower)
+        XCTAssertNotNil(acFlow)
+        XCTAssertEqual(acFlow?.input?.kind, .input)
+        XCTAssertEqual(acFlow?.destinations.count, 4) // Charging, Display, USB, System
+        let fractionSum = acFlow?.destinations.reduce(0.0) { $0 + $1.fraction } ?? 0.0
+        XCTAssertEqual(fractionSum, 1.0, accuracy: 0.001)
+        let sysMetric = acFlow?.destinations.first(where: { $0.kind == .system })
+        XCTAssertEqual(sysMetric?.watts ?? 0, 20.0, accuracy: 0.01)
+
+        // Discharging on battery pack
+        let onBattery = BatteryStateSnapshot(
+            isPresent: true,
+            percentage: 62,
+            isCharging: false,
+            isCharged: false,
+            isConnectedToPower: false,
+            timeToEmptyMinutes: 245
+        )
+        let packPower = PowerTelemetrySnapshot(
+            systemWatts: 15.0,
+            adapterInputWatts: 0.0,
+            batteryVolts: 11.4,
+            batteryAmps: -1.5, // -17.1 W discharging
+            displayWatts: 3.1
+        )
+        let batFlow = PowerFlowDiagramState.resolve(battery: onBattery, power: packPower)
+        XCTAssertNotNil(batFlow)
+        XCTAssertEqual(batFlow?.input?.kind, .batterySource)
+        XCTAssertEqual(batFlow?.destinations.count, 2) // Display + System
+    }
+
+    func testMenuBarDisplaySettingsBackwardCompatibleDecoding() throws {
+        let legacyJSON = #"{"showIcon":true,"showPercentage":true,"showRPM":false,"showCPUTemp":true,"showGPUTemp":false}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(MenuBarDisplaySettings.self, from: legacyJSON)
+        XCTAssertEqual(decoded.iconStyle, .trioRing)
+        XCTAssertEqual(decoded.trioTopStyle, .smart)
+        XCTAssertEqual(decoded.trioCenterSlot, .fanGlyph)
+        XCTAssertEqual(decoded.trioBottomStyle, .dots)
+        XCTAssertFalse(decoded.showPowerWatts)
+        XCTAssertFalse(decoded.showBatteryPercent)
+
+        let suiteName = "com.coolmac.tests.legacy.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+        vm.pollTelemetry()
+        vm.powerTelemetry.systemWatts = 18.4
+        vm.batteryState.percentage = 88
+        vm.updateMenuBarSettings(MenuBarDisplaySettings(
+            showIcon: true,
+            showPercentage: false,
+            showRPM: false,
+            showCPUTemp: false,
+            showGPUTemp: false,
+            showPowerWatts: true,
+            showBatteryPercent: true
+        ))
+        XCTAssertEqual(vm.menuBarLabelText, "18W • 88%")
+    }
+
+    func testTrioMenuBarIconRendererProducesImages() {
+        let battery = BatteryStateSnapshot(isPresent: true, percentage: 76, isCharging: true, isConnectedToPower: true)
+        let power = PowerTelemetrySnapshot(systemWatts: 24.3, adapterInputWatts: 42.0)
+
+        for dark in [true, false] {
+            for top in TrioTopBatteryStyle.allCases {
+                for center in TrioCenterSlot.allCases {
+                    for bottom in TrioBottomStyle.allCases {
+                        var settings = MenuBarDisplaySettings()
+                        settings.trioTopStyle = top
+                        settings.trioCenterSlot = center
+                        settings.trioBottomStyle = bottom
+
+                        let key = TrioMenuBarIconRenderer.makeKey(
+                            pointSize: 22.0,
+                            isDarkAppearance: dark,
+                            settings: settings,
+                            battery: battery,
+                            power: power,
+                            fanPercentage: 65,
+                            isManualOverride: true
+                        )
+                        let img1 = TrioMenuBarIconRenderer.render(key: key, scaleFactor: 2.0)
+                        let img2 = TrioMenuBarIconRenderer.render(key: key, scaleFactor: 2.0)
+                        XCTAssertNotNil(img1)
+                        XCTAssertTrue(img1 === img2, "Expected LRU cache hit for identical TrioIconRenderKey")
+                        XCTAssertEqual(img1?.size.width ?? 0, 22.0, accuracy: 0.1)
+                    }
+                }
+            }
+        }
+    }
+
+    func testLiveSMCPowerAndBatteryReadOnlyTelemetry() {
+        let smcPower = SMCService.shared.readPowerAndBatterySensors()
+        if let sysW = smcPower.systemWatts {
+            XCTAssertGreaterThanOrEqual(sysW, 0.0)
+            XCTAssertLessThan(sysW, 500.0)
+        }
+
+        let liveBundle = PowerBatteryService.shared.readAll(includeSystemProfilerSync: false, onAsyncUpdate: nil)
+        XCTAssertGreaterThanOrEqual(liveBundle.battery.percentage, 0)
+        XCTAssertLessThanOrEqual(liveBundle.battery.percentage, 100)
+        let infoBar = PowerInfoBarState.make(battery: liveBundle.battery, power: liveBundle.power)
+        XCTAssertGreaterThanOrEqual(infoBar.items.count, 2)
+
+        let lightweight = PowerBatteryService.shared.readLightweightMenuBarState(needsSystemWatts: true)
+        XCTAssertGreaterThanOrEqual(lightweight.battery.percentage, 0)
+        XCTAssertLessThanOrEqual(lightweight.battery.percentage, 100)
+        if let watts = lightweight.systemWatts {
+            XCTAssertGreaterThanOrEqual(watts, 0.0)
+        }
+    }
+
+    @MainActor
+    func testPopoverDynamicIntrinsicSizingAndAccessoryPolicy() throws {
+        let suiteName = "com.coolmac.tests.popover.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+        FanSimulationService.shared.setSimulatedBatteryPercentage(84.0)
+        FanSimulationService.shared.setSimulatedBatteryTemperature(33.2)
+        vm.pollTelemetry(forceFull: true)
+
+        let summaryController = NSHostingController(
+            rootView: MenuBarPopupView(viewModel: vm, initialRoute: .summary, onOpenDashboard: {})
+        )
+        summaryController.sizingOptions = [.preferredContentSize]
+        summaryController.safeAreaRegions = []
+        summaryController.view.layoutSubtreeIfNeeded()
+        let summarySize = summaryController.view.fittingSize
+
+        let detailsController = NSHostingController(
+            rootView: MenuBarPopupView(viewModel: vm, initialRoute: .batteryDetails, onOpenDashboard: {})
+        )
+        detailsController.sizingOptions = [.preferredContentSize]
+        detailsController.safeAreaRegions = []
+        detailsController.view.layoutSubtreeIfNeeded()
+        let detailsSize = detailsController.view.fittingSize
+
+        XCTAssertEqual(summarySize.width, 332, accuracy: 1.0)
+        XCTAssertEqual(detailsSize.width, 332, accuracy: 1.0)
+        XCTAssertGreaterThan(summarySize.height, 320, "Summary popover should fit all preset and slider controls")
+        XCTAssertGreaterThan(detailsSize.height, 450, "Battery details popover must expand to fit all telemetry rows without clipping")
+
+        // Verify StatusBarController lifecycle & visibility tracking
+        let statusController = StatusBarController(viewModel: vm, onOpenDashboard: { _ in })
+        defer { statusController.invalidate() }
+        XCTAssertFalse(vm.isPopoverVisible)
+        vm.setPopoverVisible(true)
+        XCTAssertTrue(vm.isPopoverVisible)
+        vm.setPopoverBatteryDetailsVisible(true)
+        XCTAssertTrue(vm.isPopoverShowingBatteryDetails)
+        vm.setPopoverVisible(false)
+        XCTAssertFalse(vm.isPopoverVisible)
+        XCTAssertFalse(vm.isPopoverShowingBatteryDetails)
+
+        // Verify Low Power Mode toggle in simulated mode
+        XCTAssertFalse(vm.batteryState.isLowPowerMode)
+        vm.toggleLowPowerMode()
+        XCTAssertTrue(vm.batteryState.isLowPowerMode)
+        XCTAssertEqual(vm.batteryState.tintRole, .caution)
+        vm.toggleLowPowerMode()
+        XCTAssertFalse(vm.batteryState.isLowPowerMode)
+
+        // Verify Classic Fan spin speed physics scales proportionally with real fan RPM
+        let stoppedDeg = FanSpinPhysics.degreesPerSecond(rpm: 0, minRPM: 2317, maxRPM: 6800)
+        let lowDeg = FanSpinPhysics.degreesPerSecond(rpm: 2317, minRPM: 2317, maxRPM: 6800)
+        let midDeg = FanSpinPhysics.degreesPerSecond(rpm: 4558, minRPM: 2317, maxRPM: 6800)
+        let maxDeg = FanSpinPhysics.degreesPerSecond(rpm: 6800, minRPM: 2317, maxRPM: 6800)
+        XCTAssertEqual(stoppedDeg, 0.0, accuracy: 0.01)
+        XCTAssertEqual(lowDeg, 55.0, accuracy: 0.5)
+        XCTAssertGreaterThan(midDeg, lowDeg * 4.0)
+        XCTAssertGreaterThan(maxDeg, midDeg * 1.8)
+        XCTAssertEqual(maxDeg, 680.0, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testOffscreenUIViewsRenderInLightAndDarkModes() throws {
+        let suiteName = "com.coolmac.tests.legacy.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+        FanSimulationService.shared.setSimulatedBatteryPercentage(84.0)
+        FanSimulationService.shared.setSimulatedBatteryTemperature(33.2)
+        vm.pollTelemetry(forceFull: true)
+        vm.powerHistory.removeAll()
+        // Populate realistic 30-sample power history for chart verification
+        for idx in 0..<30 {
+            let wave = sin(Double(idx) * 0.25) * 4.5
+            vm.powerHistory.append(PowerHistoryPoint(
+                inputWatts: 46.0 + wave,
+                systemWatts: 28.5 + wave * 0.8,
+                batteryWatts: 14.8,
+                displayWatts: 4.2
+            ))
+        }
+
+        let renderDir = ProcessInfo.processInfo.environment["COOLMAC_RENDER_DIR"]
+        if let dir = renderDir {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        }
+
+        func capture<V: View>(_ view: V, size: NSSize? = nil, dark: Bool, filename: String) throws {
+            let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+            let themed = view.environment(\.colorScheme, dark ? .dark : .light)
+            let hosting: NSHostingView<AnyView>
+            let targetSize: NSSize
+            if let explicitSize = size {
+                hosting = NSHostingView(
+                    rootView: AnyView(themed.frame(width: explicitSize.width, height: explicitSize.height))
+                )
+                hosting.appearance = appearance
+                hosting.frame = NSRect(origin: .zero, size: explicitSize)
+                hosting.layoutSubtreeIfNeeded()
+                targetSize = explicitSize
+            } else {
+                hosting = NSHostingView(rootView: AnyView(themed))
+                hosting.appearance = appearance
+                hosting.layoutSubtreeIfNeeded()
+                let fitted = hosting.fittingSize
+                targetSize = NSSize(width: max(1, ceil(fitted.width)), height: max(1, ceil(fitted.height)))
+                hosting.frame = NSRect(origin: .zero, size: targetSize)
+                hosting.layoutSubtreeIfNeeded()
+            }
+
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                XCTFail("Failed to allocate bitmapImageRep for \(filename)")
+                return
+            }
+            appearance.performAsCurrentDrawingAppearance {
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            }
+            XCTAssertGreaterThan(rep.pixelsWide, 0)
+            XCTAssertGreaterThan(targetSize.height, 200)
+            if let dir = renderDir, let png = rep.representation(using: .png, properties: [:]) {
+                let outURL = URL(fileURLWithPath: dir).appendingPathComponent(filename)
+                try png.write(to: outURL)
+            }
+        }
+
+        vm.selectedDashboardSection = .cooling
+        try capture(DashboardView(viewModel: vm), size: NSSize(width: 960, height: 760), dark: false, filename: "dashboard_cooling_light.png")
+
+        vm.selectedDashboardSection = .batteryPower
+        let quadSnap = vm.batteryQuadTelemetry
+        XCTAssertEqual(quadSnap.points.count, 72)
+        XCTAssertEqual(quadSnap.currentPercentage, vm.batteryState.percentage)
+        XCTAssertGreaterThan(quadSnap.averagePowerWatts, 5.0)
+        XCTAssertFalse(quadSnap.timeRemainingText.isEmpty)
+        XCTAssertFalse(quadSnap.chargeHeaderValue.isEmpty)
+        try capture(DashboardView(viewModel: vm), size: NSSize(width: 960, height: 1120), dark: false, filename: "dashboard_power_light.png")
+        try capture(DashboardView(viewModel: vm), size: NSSize(width: 960, height: 1120), dark: true, filename: "dashboard_power_dark.png")
+
+        vm.selectedDashboardSection = .menuBar
+        try capture(DashboardView(viewModel: vm), size: NSSize(width: 960, height: 760), dark: false, filename: "dashboard_menubar_light.png")
+
+        try capture(
+            MenuBarPopupView(viewModel: vm, initialRoute: .summary, showsStandaloneBackground: true, onOpenDashboard: {}),
+            size: nil,
+            dark: true,
+            filename: "popover_summary_dark.png"
+        )
+
+        vm.topEnergyApps = []
+        try capture(
+            MenuBarPopupView(viewModel: vm, initialRoute: .batteryDetails, showsStandaloneBackground: true, onOpenDashboard: {}),
+            size: nil,
+            dark: false,
+            filename: "popover_battery_details_light.png"
+        )
+
+        vm.topEnergyApps = [
+            AppEnergyEntry(id: "com.apple.Safari", name: "Safari", bundlePath: "/Applications/Safari.app", valueText: "3.4 W", rawScore: 3.4, basis: .cpuEnergy),
+            AppEnergyEntry(id: "com.apple.dt.Xcode", name: "Xcode", bundlePath: "/Applications/Xcode.app", valueText: "2.1 W", rawScore: 2.1, basis: .cpuEnergy),
+            AppEnergyEntry(id: "com.spotify.client", name: "Spotify", bundlePath: "/Applications/Spotify.app", valueText: "0.9 W", rawScore: 0.9, basis: .cpuEnergy)
+        ]
+        try capture(
+            MenuBarPopupView(viewModel: vm, initialRoute: .batteryDetails, showsStandaloneBackground: true, onOpenDashboard: {}),
+            size: nil,
+            dark: true,
+            filename: "popover_battery_details_apps_dark.png"
+        )
+    }
+
+    func testAutoUpdateSemanticVersionAndSHA256Verification() throws {
+        let v122 = SemanticVersion("1.2.2")
+        let v123 = SemanticVersion("v1.2.3")
+        let v130 = SemanticVersion("1.3.0")
+        XCTAssertLessThan(v122, v123)
+        XCTAssertLessThan(v123, v130)
+        XCTAssertEqual(SemanticVersion("1.2"), SemanticVersion("1.2.0"))
+
+        XCTAssertTrue(AutoUpdateService.isRemoteVersionNewer(remoteVersion: "1.2.3", remoteBuild: 7, localVersion: "1.2.2", localBuild: 6))
+        XCTAssertTrue(AutoUpdateService.isRemoteVersionNewer(remoteVersion: "1.2.3", remoteBuild: 8, localVersion: "1.2.3", localBuild: 7))
+        XCTAssertFalse(AutoUpdateService.isRemoteVersionNewer(remoteVersion: "1.2.3", remoteBuild: 7, localVersion: "1.2.3", localBuild: 7))
+        XCTAssertFalse(AutoUpdateService.isRemoteVersionNewer(remoteVersion: "1.2.2", remoteBuild: 9, localVersion: "1.2.3", localBuild: 7))
+
+        let json = """
+        {
+          "version": "1.2.3",
+          "build": 7,
+          "downloadURL": "https://coolmac.pages.dev/MacFanController.dmg",
+          "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          "publishedAt": "2026-11-14T06:00:00Z",
+          "releaseNotes": "Added automatic update support."
+        }
+        """.data(using: .utf8)!
+        let manifest = try JSONDecoder().decode(AppUpdateManifest.self, from: json)
+        XCTAssertEqual(manifest.version, "1.2.3")
+        XCTAssertEqual(manifest.build, 7)
+
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("coolmac-sha256-test-\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        try Data("abc".utf8).write(to: tempURL)
+
+        let verified = try AutoUpdateService.verifySHA256(
+            fileURL: tempURL,
+            expectedHex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        )
+        XCTAssertTrue(verified)
+
+        let wrongVerified = try AutoUpdateService.verifySHA256(
+            fileURL: tempURL,
+            expectedHex: "0000000000000000000000000000000000000000000000000000000000000000"
+        )
+        XCTAssertFalse(wrongVerified)
+    }
+
+    func testFanSpeedDamping2000ToZeroAndCompleteFanStop() {
+        let detent = FanSpeedDamping.detentRPM(minRPM: 2000.0, maxRPM: 6500.0)
+        XCTAssertEqual(detent, 2000.0, accuracy: 0.1)
+
+        // Dragging down from 3,000 RPM into the [760...2000] damping zone resists and holds at 2,000 RPM
+        let heldInDeadband = FanSpeedDamping.resolveTargetRPM(
+            rawRPM: 1350.0,
+            minRPM: 2000.0,
+            maxRPM: 6500.0,
+            previousRPM: 2400.0
+        )
+        XCTAssertEqual(heldInDeadband, 2000.0, accuracy: 0.1)
+
+        // Pulling past the damping threshold (< 760 RPM) snaps cleanly to 0 RPM (completely off)
+        let snappedToZero = FanSpeedDamping.resolveTargetRPM(
+            rawRPM: 500.0,
+            minRPM: 2000.0,
+            maxRPM: 6500.0,
+            previousRPM: 2000.0
+        )
+        XCTAssertEqual(snappedToZero, 0.0, accuracy: 0.01)
+
+        // Dragging up from 0 RPM stays at 0 RPM until crossing the 62%wake threshold (1,240 RPM)
+        let staysOff = FanSpeedDamping.resolveTargetRPM(
+            rawRPM: 900.0,
+            minRPM: 2000.0,
+            maxRPM: 6500.0,
+            previousRPM: 0.0
+        )
+        XCTAssertEqual(staysOff, 0.0, accuracy: 0.01)
+
+        let wakesToDetent = FanSpeedDamping.resolveTargetRPM(
+            rawRPM: 1500.0,
+            minRPM: 2000.0,
+            maxRPM: 6500.0,
+            previousRPM: 0.0
+        )
+        XCTAssertEqual(wakesToDetent, 2000.0, accuracy: 0.1)
+
+        // Verify ViewModel manual RPM and preset evaluation support 0 RPM (completely off)
+        let suiteName = "com.coolmac.tests.damping.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let mgr = FanPresetManager(userDefaults: isolatedDefaults)
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: mgr)
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+        vm.isAuthorized = true
+        vm.pollTelemetry()
+
+        // Dragging into the damping zone holds at detentRPM
+        let fan0 = vm.fans[0]
+        let fan0Detent = Float(vm.detentRPM(for: fan0))
+        vm.setManualRPM(fanIndex: 0, rpm: 1400.0)
+        XCTAssertEqual(vm.manualRPM[0] ?? -1, fan0Detent, accuracy: 1.0)
+
+        // Dragging past the damping barrier snaps to 0 RPM (Off)
+        vm.setManualRPM(fanIndex: 0, rpm: 200.0)
+        XCTAssertEqual(vm.manualRPM[0] ?? -1, 0.0, accuracy: 0.01)
+        XCTAssertEqual(vm.sliderRPM(for: vm.fans[0]), 0.0, accuracy: 0.01)
+        XCTAssertEqual(vm.fans[0].targetRPM, 0.0, accuracy: 0.01)
+        XCTAssertEqual(vm.fans[0].targetPercentage, 0.0, accuracy: 0.01)
+    }
+
+    func testPowerSourceAutomationSwitchesPresetsOnPlugAndUnplug() {
+        let suiteName = "com.coolmac.tests.powerauto.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let mgr = FanPresetManager(userDefaults: isolatedDefaults)
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: mgr)
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+        vm.isAuthorized = true
+
+        // Start on AC power with Balanced mode
+        FanSimulationService.shared.setConnectedToPower(true)
+        vm.selectPreset(.builtin(.balanced))
+        vm.pollTelemetry(forceFull: true)
+        XCTAssertEqual(vm.activeSelection, .builtin(.balanced))
+
+        // Enable Power Source Automation: Plugged In -> Max, Battery -> Silent
+        vm.updatePowerAutomation(PowerSourceAutomationSettings(
+            isEnabled: true,
+            pluggedInSelection: .builtin(.max),
+            batterySelection: .builtin(.silent)
+        ))
+
+        // Since currently plugged in, enabling automation immediately applies Max
+        XCTAssertEqual(vm.activeSelection, .builtin(.max))
+
+        // Unplugging AC (switching to battery) automatically switches to Silent
+        vm.toggleSimulatedPowerSource()
+        XCTAssertFalse(vm.batteryState.isConnectedToPower)
+        XCTAssertEqual(vm.activeSelection, .builtin(.silent))
+
+        // Plugging back into AC automatically switches to Max
+        vm.toggleSimulatedPowerSource()
+        XCTAssertTrue(vm.batteryState.isConnectedToPower)
+        XCTAssertEqual(vm.activeSelection, .builtin(.max))
+
+        // Explicitly selecting another preset while plugged in updates the pluggedInSelection rule (no conflict)
+        vm.selectPreset(.builtin(.turbo))
+        XCTAssertTrue(vm.powerAutomation.isEnabled)
+        XCTAssertEqual(vm.powerAutomation.pluggedInSelection, .builtin(.turbo))
+
+        // Dragging manual slider to 0 RPM (Off) automatically pauses Plug-In Auto Mode so there is no UI conflict
+        vm.setManualRPM(fanIndex: 0, rpm: 0.0)
+        XCTAssertEqual(vm.activeSelection, .manualFixed)
+        XCTAssertFalse(vm.powerAutomation.isEnabled)
+        XCTAssertTrue(vm.isManualZeroStopActive)
+        XCTAssertEqual(vm.averageFanPercentage, 0)
+    }
+
+    func testReconcileBatteryStatePreventsChargingOnHoldMismatch() {
+        // 1. IOPowerSources lags (`isCharging: false, chargeTime: .paused`) while live SMC reads +21.9 W charging
+        let laggingPaused = BatteryStateSnapshot(
+            isPresent: true,
+            percentage: 92,
+            isCharging: false,
+            isCharged: false,
+            isConnectedToPower: true,
+            chargeTime: .paused
+        )
+        let reconciledCharging = BatteryTelemetryParser.reconcileBatteryState(
+            snapshot: laggingPaused,
+            signedBatteryWatts: 21.9
+        )
+        XCTAssertTrue(reconciledCharging.isCharging)
+        XCTAssertEqual(reconciledCharging.chargeTime, .calculating)
+        XCTAssertEqual(reconciledCharging.summarySubtitle, "Charging · Calculating time until full…")
+
+        // 2. Genuine macOS Optimized Battery Charging hold (0.0 W flowing into battery) stays on hold
+        let genuineHold = BatteryTelemetryParser.reconcileBatteryState(
+            snapshot: laggingPaused,
+            signedBatteryWatts: 0.05
+        )
+        XCTAssertFalse(genuineHold.isCharging)
+        XCTAssertEqual(genuineHold.chargeTime, .paused)
+        XCTAssertEqual(genuineHold.summarySubtitle, "Connected to power · Charging on hold")
+
+        // 3. Stale `isCharging: true` while battery is actually discharging (-14.2 W) clears `isCharging`
+        let staleCharging = BatteryStateSnapshot(
+            isPresent: true,
+            percentage: 88,
+            isCharging: true,
+            isCharged: false,
+            isConnectedToPower: false,
+            timeToEmptyMinutes: 240,
+            chargeTime: .estimated(minutes: 25)
+        )
+        let reconciledDischarging = BatteryTelemetryParser.reconcileBatteryState(
+            snapshot: staleCharging,
+            signedBatteryWatts: -14.2
+        )
+        XCTAssertFalse(reconciledDischarging.isCharging)
+        XCTAssertEqual(reconciledDischarging.chargeTime, .unavailable)
+    }
+}

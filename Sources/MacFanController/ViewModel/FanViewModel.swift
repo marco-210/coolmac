@@ -1,0 +1,1107 @@
+import Foundation
+import Observation
+import AppKit
+
+public enum DashboardSection: String, CaseIterable, Identifiable, Sendable {
+    case cooling
+    case batteryPower
+    case sensors
+    case menuBar
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .cooling:
+            return "Cooling & Fans"
+        case .batteryPower:
+            return "Battery & Power"
+        case .sensors:
+            return "Thermal Matrix"
+        case .menuBar:
+            return "Menu Bar & Icon"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .cooling:
+            return "fanblades.fill"
+        case .batteryPower:
+            return "bolt.batteryblock.fill"
+        case .sensors:
+            return "thermometer.medium"
+        case .menuBar:
+            return "menubar.rectangle"
+        }
+    }
+}
+
+@Observable
+public final class FanViewModel: @unchecked Sendable {
+    public static let shared = FanViewModel()
+
+    public var selectedDashboardSection: DashboardSection = .cooling {
+        didSet {
+            if selectedDashboardSection != oldValue && isDashboardVisible {
+                pollTelemetry(forceFull: true)
+                rescheduleTimerIfNeeded()
+            }
+        }
+    }
+
+    public var isSimulatedMode: Bool = false
+    public var hardwareFanCount: Int = 0
+    public var fans: [FanInfo] = []
+    public var sensors: [ThermalSensor] = []
+    public var cpuTemperature: Double = 45.0
+    public var gpuTemperature: Double = 42.0
+    public var aneTemperature: Double = 39.0
+
+    public var batteryState: BatteryStateSnapshot = BatteryStateSnapshot()
+    public var powerTelemetry: PowerTelemetrySnapshot = PowerTelemetrySnapshot()
+    public var batteryHealth: BatteryHealthSnapshot = BatteryHealthSnapshot()
+    public var topEnergyApps: [AppEnergyEntry] = []
+    public var powerHistory: [PowerHistoryPoint] = []
+    public var powerGraphTimeRange: PowerGraphTimeRange = .fifteenMinutes
+
+    public var activeSelection: ActivePresetSelection = .builtin(.auto)
+    public var customPresets: [CustomCurvePreset] = []
+
+    public var isSafetyTripped: Bool = false
+    public var safetyMessage: String? = nil
+
+    public var manualRPM: [Int: Float] = [:]
+    public var isLinkedManualControl: Bool = true
+    public var menuBarSettings: MenuBarDisplaySettings = MenuBarDisplaySettings()
+    public var powerAutomation: PowerSourceAutomationSettings = PowerSourceAutomationSettings()
+    public var privilegeStatus: PrivilegedWriteMode = .unauthorized
+    public var isAuthorized: Bool = false
+    public var isAuthorizing: Bool = false
+    public var isTogglingLowPowerMode: Bool = false
+    public var lastErrorMessage: String? = nil
+
+    public private(set) var isPopoverVisible: Bool = false
+    public private(set) var isPopoverShowingBatteryDetails: Bool = false
+    public private(set) var isDashboardVisible: Bool = false
+
+    private var timer: Timer?
+    private var scheduledInterval: TimeInterval = 0
+    private var isTelemetryActive: Bool = false
+    private var terminationObserver: NSObjectProtocol?
+    private var powerStateObserver: NSObjectProtocol?
+    private var hasHandledTermination: Bool = false
+    private var lastTickTime: Date = Date()
+    private var latestSnapshot: TelemetrySnapshot?
+    private var latestSnapshotIsSimulated: Bool?
+    private var lastObservedPowerConnected: Bool?
+    private var lastWrittenState: [Int: (rpm: Float, mode: FanMode, writtenAt: Date)] = [:]
+    private var inFlightFanWrites: Set<Int> = []
+    private var pendingFanWrites: [Int: (rpm: Float, mode: FanMode, minRPM: Float)] = [:]
+    private var sudoFallbackConfirmedUnavailable: Bool = false
+
+    private let smc = SMCService.shared
+    private let sim = FanSimulationService.shared
+    private let powerService = PowerBatteryService.shared
+    private let presetManager: FanPresetManager
+    private let writer = PrivilegedSMCWriter.shared
+
+    public init(autoStartTelemetry: Bool = true, presetManager: FanPresetManager = .shared) {
+        self.presetManager = presetManager
+        checkHardware()
+        loadPresets()
+        setupTerminationObserver()
+        if autoStartTelemetry {
+            startTelemetry()
+        } else {
+            pollTelemetry()
+        }
+    }
+
+    deinit {
+        stopTelemetry()
+        if let observer = terminationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            terminationObserver = nil
+        }
+        if let observer = powerStateObserver {
+            NotificationCenter.default.removeObserver(observer)
+            powerStateObserver = nil
+        }
+    }
+
+    public func checkHardware() {
+        let count = smc.readFanCount()
+        self.hardwareFanCount = count
+        if count == 0 {
+            self.isSimulatedMode = true
+            self.privilegeStatus = .simulationOnly
+            self.isAuthorized = true
+        } else {
+            self.isSimulatedMode = false
+            self.privilegeStatus = writer.checkPrivilegeStatus()
+            self.isAuthorized = writer.canControlHardware
+        }
+    }
+
+    public func requestAuthorization() {
+        guard !isAuthorizing else { return }
+        self.isAuthorizing = true
+        self.lastErrorMessage = nil
+
+        writer.authorize { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isAuthorizing = false
+                switch result {
+                case .success:
+                    self.sudoFallbackConfirmedUnavailable = false
+                    self.privilegeStatus = self.writer.checkPrivilegeStatus()
+                    self.isAuthorized = self.writer.canControlHardware
+                    self.lastErrorMessage = nil
+                    self.lastWrittenState.removeAll()
+                    self.evaluatePresetRules(userInitiated: true)
+                case .failure(let error):
+                    self.privilegeStatus = self.writer.checkPrivilegeStatus()
+                    self.isAuthorized = self.writer.canControlHardware
+                    self.lastErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    public func revokeAuthorization() {
+        guard !isAuthorizing else { return }
+        self.isAuthorizing = true
+        self.lastErrorMessage = nil
+
+        writer.revokeAuthorization { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isAuthorizing = false
+                switch result {
+                case .success:
+                    self.activeSelection = .builtin(.auto)
+                    self.presetManager.setActiveSelection(.builtin(.auto))
+                    self.lastWrittenState.removeAll()
+                    self.inFlightFanWrites.removeAll()
+                    self.pendingFanWrites.removeAll()
+                    self.privilegeStatus = self.writer.checkPrivilegeStatus()
+                    self.isAuthorized = self.writer.canControlHardware
+                    self.lastErrorMessage = nil
+                    self.pollTelemetry(forceFull: self.isAnyUIVisible)
+                case .failure(let error):
+                    self.privilegeStatus = self.writer.checkPrivilegeStatus()
+                    self.isAuthorized = self.writer.canControlHardware
+                    self.lastErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    public func clearError() {
+        self.lastErrorMessage = nil
+    }
+
+    public func toggleLowPowerMode() {
+        setLowPowerMode(!batteryState.isLowPowerMode)
+    }
+
+    public func setLowPowerMode(_ enabled: Bool) {
+        guard !isTogglingLowPowerMode else { return }
+        let previous = batteryState.isLowPowerMode
+        batteryState.isLowPowerMode = enabled
+        lastErrorMessage = nil
+
+        if isSimulatedMode {
+            sim.setLowPowerMode(enabled)
+            return
+        }
+
+        isTogglingLowPowerMode = true
+        writer.setLowPowerMode(enabled: enabled) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isTogglingLowPowerMode = false
+                switch result {
+                case .success:
+                    self.privilegeStatus = self.writer.checkPrivilegeStatus()
+                    self.isAuthorized = self.writer.canControlHardware
+                    self.batteryState.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+                    self.pollTelemetry(forceFull: self.isAnyUIVisible)
+                case .failure(let error):
+                    self.batteryState.isLowPowerMode = previous
+                    self.lastErrorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    public func loadPresets() {
+        presetManager.loadPresets()
+        UserDefaults.standard.removeObject(forKey: "com.coolmac.batteryChargeSettings.v1")
+        self.customPresets = presetManager.customPresets
+        self.activeSelection = presetManager.activeSelection
+        self.menuBarSettings = presetManager.menuBarSettings
+        self.powerAutomation = presetManager.powerAutomation
+        for (fanId, savedRPM) in presetManager.savedManualRPM where savedRPM.isFinite {
+            self.manualRPM[fanId] = savedRPM
+        }
+    }
+
+    public func displayTitle(for selection: ActivePresetSelection) -> String {
+        switch selection {
+        case .builtin(let preset):
+            return preset.rawValue
+        case .custom(let id):
+            return customPresets.first(where: { $0.id == id })?.name ?? "Custom Curve"
+        case .manualFixed:
+            return "Manual RPM"
+        }
+    }
+
+    public func updatePowerAutomation(_ settings: PowerSourceAutomationSettings) {
+        let wasEnabled = self.powerAutomation.isEnabled
+        self.powerAutomation = settings
+        presetManager.savePowerAutomation(settings)
+        if settings.isEnabled {
+            applyPowerSourceAutomationIfNeeded(
+                isConnectedToPower: batteryState.isConnectedToPower,
+                forceApply: !wasEnabled || true
+            )
+        }
+    }
+
+    public func togglePowerAutomation() {
+        var next = powerAutomation
+        next.isEnabled.toggle()
+        updatePowerAutomation(next)
+    }
+
+    public func toggleSimulatedPowerSource() {
+        guard isSimulatedMode else { return }
+        let nextConnected = !sim.isConnectedToPower()
+        sim.setConnectedToPower(nextConnected)
+        pollTelemetry(forceFull: true)
+        evaluatePresetRules(userInitiated: true)
+    }
+
+    private func applyPowerSourceAutomationIfNeeded(isConnectedToPower: Bool, forceApply: Bool = false) {
+        let powerChanged = (lastObservedPowerConnected != nil && lastObservedPowerConnected != isConnectedToPower)
+        lastObservedPowerConnected = isConnectedToPower
+
+        guard powerAutomation.isEnabled, !isSafetyTripped, (powerChanged || forceApply) else {
+            return
+        }
+        let targetSelection = isConnectedToPower
+            ? powerAutomation.pluggedInSelection
+            : powerAutomation.batterySelection
+        if activeSelection != targetSelection {
+            selectPreset(targetSelection, triggeredByAutomation: true)
+        }
+    }
+
+    public func updateMenuBarSettings(_ settings: MenuBarDisplaySettings) {
+        let sanitized = settings.sanitized()
+        self.menuBarSettings = sanitized
+        presetManager.saveMenuBarSettings(sanitized)
+        if isTelemetryActive {
+            if sanitized.showPowerWatts || sanitized.trioCenterSlot == .powerWatts || sanitized.showCPUTemp || sanitized.showGPUTemp {
+                pollTelemetry(forceFull: false)
+            }
+            rescheduleTimerIfNeeded()
+        }
+    }
+
+    public var isAnyUIVisible: Bool {
+        isPopoverVisible || isDashboardVisible
+    }
+
+    public func setPopoverVisible(_ visible: Bool) {
+        guard isPopoverVisible != visible else { return }
+        isPopoverVisible = visible
+        if !visible {
+            isPopoverShowingBatteryDetails = false
+        } else if isTelemetryActive {
+            pollTelemetry(forceFull: true)
+        }
+        rescheduleTimerIfNeeded()
+    }
+
+    public func setPopoverBatteryDetailsVisible(_ visible: Bool) {
+        guard isPopoverShowingBatteryDetails != visible else { return }
+        isPopoverShowingBatteryDetails = visible
+        if visible && isTelemetryActive {
+            pollTelemetry(forceFull: true)
+        }
+    }
+
+    public func setDashboardVisible(_ visible: Bool) {
+        guard isDashboardVisible != visible else { return }
+        isDashboardVisible = visible
+        if visible && isTelemetryActive {
+            pollTelemetry(forceFull: true)
+        }
+        rescheduleTimerIfNeeded()
+    }
+
+    public var averageRPM: Float {
+        guard !fans.isEmpty else { return 0.0 }
+        let sum = fans.reduce(Float(0.0)) { $0 + $1.currentRPM }
+        return sum / Float(fans.count)
+    }
+
+    public var averageMinRPM: Float {
+        guard !fans.isEmpty else { return 1200.0 }
+        let sum = fans.reduce(Float(0.0)) { $0 + $1.minRPM }
+        return sum / Float(fans.count)
+    }
+
+    public var averageMaxRPM: Float {
+        guard !fans.isEmpty else { return 6500.0 }
+        let sum = fans.reduce(Float(0.0)) { $0 + $1.maxRPM }
+        return max(averageMinRPM + 100.0, sum / Float(fans.count))
+    }
+
+    public var averageFanPercentage: Int {
+        guard !fans.isEmpty else { return 0 }
+        let sum = fans.reduce(0.0) { acc, fan in
+            if activeSelection == .manualFixed, let manual = manualRPM[fan.id] {
+                if manual <= 1.0 { return acc + 0.0 }
+                let span = max(1.0, fan.maxRPM - fan.minRPM)
+                let pct = Double(max(0.0, min(1.0, (manual - fan.minRPM) / span)))
+                return acc + pct
+            }
+            if activeSelection != .builtin(.auto) && fan.mode == .manual {
+                return acc + fan.targetPercentage
+            }
+            return acc + fan.percentage
+        }
+        let avg = (sum / Double(fans.count)) * 100.0
+        guard avg.isFinite else { return 0 }
+        return max(0, min(100, Int(round(avg))))
+    }
+
+    public var isManualZeroStopActive: Bool {
+        guard activeSelection == .manualFixed, !fans.isEmpty else { return false }
+        return fans.allSatisfy { (manualRPM[$0.id] ?? $0.targetRPM) <= 1.0 }
+    }
+
+    public var menuBarLabelText: String {
+        var parts: [String] = []
+        if menuBarSettings.showPercentage {
+            parts.append("\(averageFanPercentage)%")
+        }
+        if menuBarSettings.showRPM {
+            parts.append("\(Int(round(averageRPM)).formatted()) RPM")
+        }
+        if menuBarSettings.showCPUTemp {
+            parts.append("\(Int(round(cpuTemperature)))°C")
+        }
+        if menuBarSettings.showGPUTemp {
+            parts.append("GPU \(Int(round(gpuTemperature)))°C")
+        }
+        if menuBarSettings.showPowerWatts, let watts = powerTelemetry.primaryMenuBarWatts {
+            parts.append(PowerFormatters.compactMenuBarWatts(watts))
+        }
+        if menuBarSettings.showBatteryPercent, batteryState.isPresent {
+            parts.append("\(batteryState.percentage)%")
+        }
+        return parts.joined(separator: " • ")
+    }
+
+    public var isManualOrCurveOverride: Bool {
+        activeSelection != .builtin(.auto)
+    }
+
+    public var batteryTemperature: Double {
+        if let temp = batteryHealth.temperatureCelsius, temp.isFinite, temp > 0 {
+            return temp
+        }
+        if let sensorTemp = sensors.first(where: { $0.category == .battery && $0.temperature.isFinite })?.temperature {
+            return sensorTemp
+        }
+        return 32.0
+    }
+
+    public var powerInfoBarState: PowerInfoBarState {
+        PowerInfoBarState.make(battery: batteryState, power: powerTelemetry)
+    }
+
+    public var powerFlowState: PowerFlowDiagramState? {
+        PowerFlowDiagramState.resolve(battery: batteryState, power: powerTelemetry)
+    }
+
+    public var batteryQuadTelemetry: BatteryQuadTelemetrySnapshot {
+        BatteryQuadTelemetrySnapshot.resolve(
+            history: powerHistory,
+            battery: batteryState,
+            power: powerTelemetry,
+            health: batteryHealth,
+            batteryTemperature: batteryTemperature,
+            range: powerGraphTimeRange,
+            now: powerTelemetry.readAt
+        )
+    }
+
+    public func menuBarTrioImage(pointSize: CGFloat = 22.0, isDarkAppearance: Bool? = nil) -> NSImage? {
+        let key = TrioMenuBarIconRenderer.makeKey(
+            pointSize: pointSize,
+            isDarkAppearance: isDarkAppearance,
+            settings: menuBarSettings,
+            battery: batteryState,
+            power: powerTelemetry,
+            fanPercentage: averageFanPercentage,
+            isManualOverride: isManualOrCurveOverride,
+            isChargeHeldByLimiter: false
+        )
+        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+        if isDarkAppearance != nil {
+            return TrioMenuBarIconRenderer.render(key: key, scaleFactor: scale)
+        }
+        return TrioMenuBarIconRenderer.renderDynamicMenuBarImage(baseKey: key, scaleFactor: scale)
+    }
+
+    public func detentRPM(for fan: FanInfo) -> Double {
+        return Double(FanSpeedDamping.detentRPM(minRPM: fan.minRPM, maxRPM: fan.maxRPM))
+    }
+
+    public func sliderRPM(for fan: FanInfo) -> Double {
+        let minBound = Double(fan.minRPM)
+        let maxBound = Double(max(fan.minRPM + 1.0, fan.maxRPM))
+        let fallback = (activeSelection == .builtin(.auto)) ? fan.currentRPM : fan.targetRPM
+        let rawVal = manualRPM[fan.id] ?? ((activeSelection != .builtin(.auto) && fallback <= 1.0) ? 0.0 : max(fan.minRPM, fallback))
+        let raw = Double(rawVal)
+        guard raw.isFinite else { return minBound }
+        if raw <= 1.0 && activeSelection != .builtin(.auto) {
+            return 0.0
+        }
+        return max(minBound, min(raw, maxBound))
+    }
+
+    public func toggleLinkedManualControl() {
+        isLinkedManualControl.toggle()
+        if isLinkedManualControl, let first = fans.first {
+            let rpm = manualRPM[first.id] ?? max(first.minRPM, first.currentRPM)
+            if rpm <= 1.0 {
+                manualRPM[first.id] = 0.0
+                for other in fans where other.id != first.id {
+                    manualRPM[other.id] = 0.0
+                }
+            } else {
+                let clamped = max(first.minRPM, min(rpm, first.maxRPM))
+                manualRPM[first.id] = clamped
+                let span = first.maxRPM - first.minRPM
+                let pct: Float = (span > 0.0) ? ((clamped - first.minRPM) / span) : 0.0
+                for other in fans where other.id != first.id {
+                    let otherSpan = max(0.0, other.maxRPM - other.minRPM)
+                    manualRPM[other.id] = max(other.minRPM, min(other.minRPM + pct * otherSpan, other.maxRPM))
+                }
+            }
+            if activeSelection == .manualFixed {
+                presetManager.saveManualRPM(manualRPM)
+                evaluatePresetRules(userInitiated: true)
+            }
+        }
+    }
+
+    private var needsTopEnergyApps: Bool {
+        (isPopoverVisible && isPopoverShowingBatteryDetails)
+            || (isDashboardVisible && selectedDashboardSection == .batteryPower)
+    }
+
+    private var needsAllThermalSensors: Bool {
+        (isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive
+    }
+
+    private var desiredPollInterval: TimeInterval {
+        if isAnyUIVisible {
+            return 2.0
+        }
+        let needsLiveMenuBarMetrics = menuBarSettings.showCPUTemp
+            || menuBarSettings.showGPUTemp
+            || menuBarSettings.showRPM
+            || menuBarSettings.showPowerWatts
+            || (menuBarSettings.iconStyle == .trioRing && menuBarSettings.trioCenterSlot == .powerWatts)
+        if activeSelection == .builtin(.auto)
+            && !needsLiveMenuBarMetrics
+            && !isSimulatedMode {
+            return 6.0
+        }
+        return 3.5
+    }
+
+    private func rescheduleTimerIfNeeded() {
+        guard isTelemetryActive else { return }
+        let targetInterval = desiredPollInterval
+        guard abs(targetInterval - scheduledInterval) > 0.05 || timer == nil else { return }
+        scheduledInterval = targetInterval
+        timer?.invalidate()
+        let newTimer = Timer(timeInterval: targetInterval, repeats: true) { [weak self] _ in
+            self?.telemetryTick()
+        }
+        newTimer.tolerance = min(2.0, targetInterval * 0.25)
+        RunLoop.main.add(newTimer, forMode: .common)
+        timer = newTimer
+    }
+
+    public func startTelemetry() {
+        stopTelemetry()
+        self.isTelemetryActive = true
+        self.lastTickTime = Date()
+        self.pollTelemetry(forceFull: isAnyUIVisible)
+
+        powerService.startPowerSourceMonitoring { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.isTelemetryActive else { return }
+                self.pollTelemetry(forceFull: self.isAnyUIVisible)
+            }
+        }
+
+        let scheduleBlock: @Sendable () -> Void = { [weak self] in
+            guard let self = self, self.isTelemetryActive else { return }
+            self.rescheduleTimerIfNeeded()
+        }
+
+        if Thread.isMainThread {
+            scheduleBlock()
+            evaluatePresetRules(userInitiated: false)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                scheduleBlock()
+                self?.evaluatePresetRules(userInitiated: false)
+            }
+        }
+    }
+
+    public func stopTelemetry() {
+        isTelemetryActive = false
+        scheduledInterval = 0
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func setupTerminationObserver() {
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleTermination()
+        }
+
+        powerStateObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, !self.isSimulatedMode else { return }
+            self.batteryState.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+    }
+
+    public func handleTermination() {
+        guard !hasHandledTermination else { return }
+        hasHandledTermination = true
+        stopTelemetry()
+
+        let didOverrideHardwareFans = lastWrittenState.values.contains(where: { $0.mode == .manual })
+            || fans.contains(where: { $0.mode == .manual || $0.isForced })
+
+        if isSimulatedMode {
+            sim.resetAllToAuto()
+            if hardwareFanCount > 0 && didOverrideHardwareFans && writer.canControlHardware {
+                writer.restoreAllFansToAutoSynchronously()
+            }
+        } else {
+            if hardwareFanCount > 0 && didOverrideHardwareFans && writer.canControlHardware {
+                writer.restoreAllFansToAutoSynchronously()
+            }
+        }
+    }
+
+    private func telemetryTick() {
+        let now = Date()
+        let dt = now.timeIntervalSince(lastTickTime)
+        lastTickTime = now
+
+        if !isSimulatedMode && !isAuthorized && writer.canControlHardware {
+            // Pick up external helper installation (e.g. CLI --install-helper) automatically
+            self.privilegeStatus = writer.checkPrivilegeStatus()
+            self.isAuthorized = true
+            self.sudoFallbackConfirmedUnavailable = false
+            self.lastErrorMessage = nil
+        }
+
+        if isSimulatedMode {
+            sim.updatePhysics(deltaTime: dt)
+        }
+
+        pollTelemetry()
+        evaluatePresetRules(userInitiated: false)
+    }
+
+    public func pollTelemetry(forceFull: Bool = false) {
+        if isTelemetryActive && !isAnyUIVisible && !forceFull && !isSimulatedMode {
+            let needsBackgroundThermals = menuBarSettings.showCPUTemp
+                || menuBarSettings.showGPUTemp
+                || activeSelection != .builtin(.auto)
+            let needsMenuWatts = menuBarSettings.showPowerWatts
+                || (menuBarSettings.iconStyle == .trioRing && menuBarSettings.trioCenterSlot == .powerWatts)
+
+            let snapshot = smc.readSnapshot(
+                includeThermalSensors: needsBackgroundThermals,
+                onlyPrimaryThermalCategories: true
+            )
+            let light = powerService.readLightweightMenuBarState(needsSystemWatts: needsMenuWatts)
+
+            self.latestSnapshot = snapshot
+            self.latestSnapshotIsSimulated = false
+            if self.fans != snapshot.fans {
+                self.fans = snapshot.fans
+            }
+            if needsBackgroundThermals {
+                self.cpuTemperature = snapshot.cpuTemperature
+                self.gpuTemperature = snapshot.gpuTemperature
+                self.aneTemperature = snapshot.aneTemperature
+            }
+            if self.batteryState != light.battery {
+                self.batteryState = light.battery
+            }
+            if needsMenuWatts, self.powerTelemetry.systemWatts != light.systemWatts {
+                self.powerTelemetry.systemWatts = light.systemWatts
+            }
+
+            applyPowerSourceAutomationIfNeeded(isConnectedToPower: light.battery.isConnectedToPower)
+            syncManualRPM(from: snapshot)
+            if needsBackgroundThermals {
+                checkSafetyWatchdog()
+            }
+            return
+        }
+
+        let snapshot: TelemetrySnapshot
+        let powerBundle: (
+            battery: BatteryStateSnapshot,
+            power: PowerTelemetrySnapshot,
+            health: BatteryHealthSnapshot,
+            topApps: [AppEnergyEntry]
+        )
+
+        if isSimulatedMode {
+            snapshot = sim.readSnapshot()
+            powerBundle = sim.readPowerAndBattery()
+        } else {
+            snapshot = smc.readSnapshot(
+                includeThermalSensors: true,
+                onlyPrimaryThermalCategories: !needsAllThermalSensors
+            )
+            powerBundle = powerService.readAll(
+                includeSystemProfilerSync: false,
+                includeTopApps: needsTopEnergyApps,
+                onAsyncUpdate: { [weak self] in
+                    self?.refreshAsyncBatteryCache()
+                }
+            )
+        }
+
+        self.latestSnapshot = snapshot
+        self.latestSnapshotIsSimulated = isSimulatedMode
+        self.fans = snapshot.fans
+        if needsAllThermalSensors || self.sensors.isEmpty || isSimulatedMode {
+            self.sensors = snapshot.sensors
+        }
+        self.cpuTemperature = snapshot.cpuTemperature
+        self.gpuTemperature = snapshot.gpuTemperature
+        self.aneTemperature = snapshot.aneTemperature
+
+        self.batteryState = powerBundle.battery
+        self.powerTelemetry = powerBundle.power
+        self.batteryHealth = powerBundle.health
+        self.topEnergyApps = powerBundle.topApps
+
+        let sysW = powerBundle.power.systemWatts ?? powerBundle.power.dischargingWatts ?? 0.0
+        let inW = powerBundle.power.adapterInputWatts ?? 0.0
+        let batW = powerBundle.power.signedBatteryWatts ?? 0.0
+        let dispW = powerBundle.power.displayWatts ?? 0.0
+        let maxCapVal = powerBundle.health.healthPercent
+            ?? powerBundle.health.maximumCapacityPercent
+            ?? Double(powerBundle.health.displayMaximumCapacityPercent ?? 94)
+        if powerBundle.power.systemWatts != nil || powerBundle.power.adapterInputWatts != nil || powerBundle.power.signedBatteryWatts != nil {
+            powerHistory.append(
+                PowerHistoryPoint(
+                    timestamp: powerBundle.power.readAt,
+                    inputWatts: inW,
+                    systemWatts: sysW,
+                    batteryWatts: batW,
+                    displayWatts: dispW,
+                    batteryPercentage: Double(powerBundle.battery.percentage),
+                    batteryTemperatureCelsius: self.batteryTemperature,
+                    maximumCapacityPercent: maxCapVal,
+                    isCharging: powerBundle.battery.isCharging
+                )
+            )
+            if powerHistory.count > 240 {
+                powerHistory.removeFirst(powerHistory.count - 240)
+            }
+        }
+
+        syncManualRPM(from: snapshot)
+        applyPowerSourceAutomationIfNeeded(isConnectedToPower: powerBundle.battery.isConnectedToPower)
+        checkSafetyWatchdog()
+    }
+
+    private func syncManualRPM(from snapshot: TelemetrySnapshot) {
+        for fan in snapshot.fans {
+            if activeSelection == .manualFixed {
+                if let existing = manualRPM[fan.id], existing.isFinite {
+                    if existing <= 1.0 {
+                        manualRPM[fan.id] = 0.0
+                    } else {
+                        manualRPM[fan.id] = max(fan.minRPM, min(existing, fan.maxRPM))
+                    }
+                } else {
+                    manualRPM[fan.id] = max(fan.minRPM, min(fan.currentRPM, fan.maxRPM))
+                }
+            } else {
+                let eval = presetManager.evaluateTargetRPM(
+                    for: fan,
+                    snapshot: snapshot,
+                    selection: activeSelection
+                )
+                if eval.mode == .manual && eval.targetRPM <= 1.0 {
+                    manualRPM[fan.id] = 0.0
+                } else {
+                    let syncedVal = (eval.mode == .auto) ? fan.currentRPM : eval.targetRPM
+                    manualRPM[fan.id] = max(fan.minRPM, min(syncedVal, fan.maxRPM))
+                }
+            }
+        }
+    }
+
+    private func refreshAsyncBatteryCache() {
+        guard !isSimulatedMode, isTelemetryActive, isAnyUIVisible else { return }
+        let refreshed = powerService.readAll(
+            includeSystemProfilerSync: false,
+            includeTopApps: false,
+            onAsyncUpdate: nil
+        )
+        self.batteryState = refreshed.battery
+        self.powerTelemetry = refreshed.power
+        self.batteryHealth = refreshed.health
+        self.topEnergyApps = refreshed.topApps
+    }
+
+    public func checkSafetyWatchdog() {
+        let criticalThreshold = 95.0
+        if cpuTemperature >= criticalThreshold {
+            let isAuto = (activeSelection == .builtin(.auto))
+            let isMaxActive = (activeSelection == .builtin(.max)) && isAuthorized
+            let isAllHighSpeed = !fans.isEmpty && fans.allSatisfy { $0.percentage >= 0.85 }
+            if !isAuto && !isMaxActive && !isAllHighSpeed {
+                self.isSafetyTripped = true
+                self.safetyMessage = "Thermal Watchdog: CPU hit \(String(format: "%.1f", cpuTemperature))°C! Restoring Auto cooling."
+                selectPreset(.builtin(.auto))
+            }
+        } else if cpuTemperature < 88.0 && isSafetyTripped {
+            self.isSafetyTripped = false
+            self.safetyMessage = nil
+        }
+    }
+
+    public func selectPreset(_ selection: ActivePresetSelection) {
+        selectPreset(selection, triggeredByAutomation: false)
+    }
+
+    public func selectPreset(_ selection: ActivePresetSelection, triggeredByAutomation: Bool) {
+        self.activeSelection = selection
+        presetManager.setActiveSelection(selection)
+
+        // Avoid conflict with Plug-In Auto Mode: if the user explicitly picks a preset or drags the manual slider
+        // while Plug-In Auto Mode is enabled, sync the active power source rule (or pause automation on Manual RPM)
+        // so the UI never contradicts itself.
+        if !triggeredByAutomation && powerAutomation.isEnabled && !isSafetyTripped {
+            if selection == .manualFixed {
+                var updated = powerAutomation
+                updated.isEnabled = false
+                self.powerAutomation = updated
+                presetManager.savePowerAutomation(updated)
+            } else {
+                var updated = powerAutomation
+                if batteryState.isConnectedToPower {
+                    updated.pluggedInSelection = selection
+                } else {
+                    updated.batterySelection = selection
+                }
+                self.powerAutomation = updated
+                presetManager.savePowerAutomation(updated)
+            }
+        }
+
+        if selection != .builtin(.auto) && latestSnapshot?.sensors.isEmpty == true && !isSimulatedMode {
+            let snap = smc.readSnapshot(includeThermalSensors: true, onlyPrimaryThermalCategories: true)
+            self.latestSnapshot = snap
+            self.cpuTemperature = snap.cpuTemperature
+            self.gpuTemperature = snap.gpuTemperature
+            self.aneTemperature = snap.aneTemperature
+        }
+        evaluatePresetRules(userInitiated: true)
+        rescheduleTimerIfNeeded()
+    }
+
+    public func setManualRPM(fanIndex: Int, rpm: Float) {
+        guard rpm.isFinite else { return }
+
+        if let targetFan = fans.first(where: { $0.id == fanIndex }) {
+            let resolved: Float
+            if rpm <= 1.0 {
+                resolved = 0.0
+            } else if rpm < FanSpeedDamping.detentRPM(minRPM: targetFan.minRPM, maxRPM: targetFan.maxRPM) {
+                resolved = FanSpeedDamping.resolveTargetRPM(
+                    rawRPM: rpm,
+                    minRPM: targetFan.minRPM,
+                    maxRPM: targetFan.maxRPM,
+                    previousRPM: manualRPM[fanIndex]
+                )
+            } else {
+                resolved = max(targetFan.minRPM, min(rpm, targetFan.maxRPM))
+            }
+            manualRPM[fanIndex] = resolved
+
+            if isLinkedManualControl {
+                if resolved <= 1.0 {
+                    for other in fans where other.id != fanIndex {
+                        manualRPM[other.id] = 0.0
+                    }
+                } else {
+                    let span = targetFan.maxRPM - targetFan.minRPM
+                    let normalizedPct: Float = (span > 0.0) ? ((resolved - targetFan.minRPM) / span) : 0.0
+                    for other in fans where other.id != fanIndex {
+                        let otherSpan = max(0.0, other.maxRPM - other.minRPM)
+                        let mapped = other.minRPM + normalizedPct * otherSpan
+                        manualRPM[other.id] = max(other.minRPM, min(mapped, other.maxRPM))
+                    }
+                }
+            }
+        } else {
+            let resolved: Float = (rpm <= 1.0) ? 0.0 : rpm
+            manualRPM[fanIndex] = resolved
+            if isLinkedManualControl {
+                for fan in fans {
+                    manualRPM[fan.id] = (resolved <= 1.0) ? 0.0 : max(fan.minRPM, min(resolved, fan.maxRPM))
+                }
+            }
+        }
+
+        presetManager.saveManualRPM(manualRPM)
+        selectPreset(.manualFixed)
+    }
+
+    public func saveCustomPreset(_ preset: CustomCurvePreset) {
+        presetManager.savePreset(preset)
+        self.customPresets = presetManager.customPresets
+        if activeSelection == .custom(preset.id) {
+            evaluatePresetRules(userInitiated: true)
+        }
+    }
+
+    public func deleteCustomPreset(id: UUID) {
+        let wasActive = (activeSelection == .custom(id))
+        presetManager.deletePreset(id: id)
+        self.customPresets = presetManager.customPresets
+        self.activeSelection = presetManager.activeSelection
+        if wasActive {
+            evaluatePresetRules(userInitiated: true)
+        }
+    }
+
+    public func evaluatePresetRules() {
+        evaluatePresetRules(userInitiated: false)
+    }
+
+    private func evaluatePresetRules(userInitiated: Bool) {
+        let snapshot: TelemetrySnapshot
+        if let cached = latestSnapshot, latestSnapshotIsSimulated == isSimulatedMode {
+            snapshot = cached
+        } else {
+            snapshot = isSimulatedMode ? sim.readSnapshot() : smc.readSnapshot()
+            latestSnapshot = snapshot
+            latestSnapshotIsSimulated = isSimulatedMode
+        }
+
+        for fan in fans {
+            let fixedTarget = manualRPM[fan.id]
+            let evaluation = presetManager.evaluateTargetRPM(
+                for: fan,
+                snapshot: snapshot,
+                fixedManualTarget: fixedTarget
+            )
+            let clampedTarget: Float
+            if evaluation.mode == .manual && evaluation.targetRPM <= 1.0 {
+                clampedTarget = 0.0
+            } else {
+                clampedTarget = max(fan.minRPM, min(evaluation.targetRPM, fan.maxRPM))
+            }
+            if activeSelection != .manualFixed {
+                if evaluation.mode == .manual && clampedTarget <= 1.0 {
+                    manualRPM[fan.id] = 0.0
+                } else {
+                    let syncedVal = (evaluation.mode == .auto) ? fan.currentRPM : clampedTarget
+                    manualRPM[fan.id] = max(fan.minRPM, min(syncedVal, fan.maxRPM))
+                }
+            }
+
+            if isSimulatedMode {
+                sim.setFanMode(fanIndex: fan.id, mode: evaluation.mode)
+                if evaluation.mode == .manual {
+                    sim.setTargetRPM(fanIndex: fan.id, rpm: clampedTarget)
+                }
+            } else {
+                // Zero-permission fast path: when target is Auto and hardware is already Auto, never touch SMC writes
+                if evaluation.mode == .auto && fan.mode == .auto && lastWrittenState[fan.id] == nil {
+                    pendingFanWrites.removeValue(forKey: fan.id)
+                    continue
+                }
+
+                // Never spawn helper subprocesses when running in unprivileged read-only mode
+                if !isAuthorized {
+                    if userInitiated && evaluation.mode == .manual {
+                        self.lastErrorMessage = nil
+                    }
+                    continue
+                }
+
+                if inFlightFanWrites.contains(fan.id) {
+                    pendingFanWrites[fan.id] = (rpm: clampedTarget, mode: evaluation.mode, minRPM: fan.minRPM)
+                    continue
+                }
+
+                if let last = lastWrittenState[fan.id], last.mode == evaluation.mode {
+                    let settled = Date().timeIntervalSince(last.writtenAt) > 3.0
+                    let hardwareMatchesMode = !settled || (fan.mode == evaluation.mode)
+                    if evaluation.mode == .auto && hardwareMatchesMode {
+                        pendingFanWrites.removeValue(forKey: fan.id)
+                        continue
+                    } else if evaluation.mode == .manual {
+                        let hardwareMatchesTarget = !settled || (fan.mode == .manual && abs(fan.targetRPM - clampedTarget) < 50.0)
+                        if abs(last.rpm - clampedTarget) < 15.0 && hardwareMatchesTarget {
+                            pendingFanWrites.removeValue(forKey: fan.id)
+                            continue
+                        }
+                    }
+                }
+
+                dispatchHardwareWrite(
+                    fanId: fan.id,
+                    rpm: clampedTarget,
+                    mode: evaluation.mode,
+                    minRPM: fan.minRPM
+                )
+            }
+        }
+
+        if isSimulatedMode {
+            self.fans = sim.readFans()
+        }
+    }
+
+    private func dispatchHardwareWrite(fanId: Int, rpm: Float, mode: FanMode, minRPM: Float) {
+        inFlightFanWrites.insert(fanId)
+
+        let completion: @Sendable (Result<Void, Error>) -> Void = { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.inFlightFanWrites.remove(fanId)
+
+                switch result {
+                case .success:
+                    self.sudoFallbackConfirmedUnavailable = false
+                    if !self.isAuthorized {
+                        self.privilegeStatus = self.writer.checkPrivilegeStatus()
+                        self.isAuthorized = true
+                    }
+                    self.lastWrittenState[fanId] = (rpm: mode == .auto ? minRPM : rpm, mode: mode, writtenAt: Date())
+                    self.lastErrorMessage = nil
+                case .failure(let error):
+                    self.pendingFanWrites.removeValue(forKey: fanId)
+                    self.handleWriteError(error)
+                    return
+                }
+
+                guard !self.isSimulatedMode,
+                      let pending = self.pendingFanWrites.removeValue(forKey: fanId) else {
+                    return
+                }
+
+                if let last = self.lastWrittenState[fanId], last.mode == pending.mode {
+                    if pending.mode == .auto { return }
+                    if abs(last.rpm - pending.rpm) < 5.0 { return }
+                }
+
+                self.dispatchHardwareWrite(
+                    fanId: fanId,
+                    rpm: pending.rpm,
+                    mode: pending.mode,
+                    minRPM: pending.minRPM
+                )
+            }
+        }
+
+        if mode == .auto {
+            writer.setFanMode(index: fanId, mode: .auto, completion: completion)
+        } else {
+            writer.setFanRPM(index: fanId, rpm: rpm, completion: completion)
+        }
+    }
+
+    private func handleWriteError(_ error: Error) {
+        if let smcErr = error as? SMCError {
+            switch smcErr {
+            case .privilegedRequired:
+                self.isAuthorized = false
+                self.privilegeStatus = .unauthorized
+                self.sudoFallbackConfirmedUnavailable = true
+                self.lastErrorMessage = "Fan control requires administrator privileges. Click 'Authorize Fan Control' to enable."
+            default:
+                self.lastErrorMessage = smcErr.localizedDescription
+            }
+        } else {
+            let str = error.localizedDescription
+            if str.contains("password") || str.contains("privilege") {
+                self.isAuthorized = false
+                self.privilegeStatus = .unauthorized
+                self.sudoFallbackConfirmedUnavailable = true
+                self.lastErrorMessage = "Fan control requires administrator privileges. Click 'Authorize Fan Control' to enable."
+            } else {
+                self.lastErrorMessage = str
+            }
+        }
+    }
+
+    public func toggleSimulationMode() {
+        let wasRealHardware = !isSimulatedMode
+        if wasRealHardware && isAuthorized {
+            if hardwareFanCount > 0 && lastWrittenState.values.contains(where: { $0.mode == .manual }) {
+                writer.restoreAllFansToAuto { _ in }
+            }
+        }
+
+        self.isSimulatedMode.toggle()
+        if isSimulatedMode {
+            self.privilegeStatus = .simulationOnly
+            self.isAuthorized = true
+            self.lastErrorMessage = nil
+        } else {
+            self.privilegeStatus = writer.checkPrivilegeStatus()
+            self.isAuthorized = writer.canControlHardware
+        }
+
+        self.inFlightFanWrites.removeAll()
+        self.pendingFanWrites.removeAll()
+        self.lastWrittenState.removeAll()
+        self.manualRPM.removeAll()
+        self.powerHistory.removeAll()
+        pollTelemetry()
+        evaluatePresetRules(userInitiated: false)
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "version": "1.3.2",
+  "build": 11,
+  "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
+  "sha256": "975995376cdcc27cc99b07f7d8a606a11ad3324c51d04de33806701a3ca5ad54",
+  "publishedAt": "2026-11-14T07:38:11Z",
+  "releaseNotes": "Removed battery Charge Limiter, Sailing, Top Up, and Drain overrides for conflict-free native macOS charging, and reconciled live AppleSMC battery wattage with IOPowerSources status."
+}

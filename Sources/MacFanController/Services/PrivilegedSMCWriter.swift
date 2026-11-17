@@ -1,0 +1,462 @@
+import Foundation
+import Darwin
+
+public enum PrivilegedWriteMode: String, CaseIterable, Sendable {
+    case directRoot = "Direct Root (Full Hardware Access)"
+    case privilegedHelper = "On-Demand Helper (No Daemon)"
+    case unauthorized = "Read-Only (Zero System Permissions)"
+    case simulationOnly = "Simulated / Safe Observation"
+}
+
+public final class PrivilegedSMCWriter: @unchecked Sendable {
+    public static let shared = PrivilegedSMCWriter()
+
+    public static let helperInstalledPath = "/Library/PrivilegedHelperTools/com.coolmac.smchelper"
+    public static let legacyLocalBinPath = "/usr/local/bin/MacFanHelper"
+    public static let legacyLaunchDaemonPlistPath = "/Library/LaunchDaemons/com.coolmac.smchelper.plist"
+
+    private let writerQueue = DispatchQueue(label: "com.coolmac.smcwriter.serial", qos: .userInitiated)
+
+    public init() {}
+
+    public var isRunningAsRoot: Bool {
+        return geteuid() == 0
+    }
+
+    public func resolveBundledOrBuildHelperPath() -> String? {
+        let fm = FileManager.default
+
+        // 1. App bundle Contents/MacOS/MacFanHelper
+        let bundleHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/MacFanHelper").path
+        if fm.isExecutableFile(atPath: bundleHelper) {
+            return bundleHelper
+        }
+
+        // 2. Sibling binary in build/Products directory
+        if let execPath = Bundle.main.executablePath {
+            let sibling = URL(fileURLWithPath: execPath)
+                .deletingLastPathComponent()
+                .appendingPathComponent("MacFanHelper")
+                .path
+            if fm.isExecutableFile(atPath: sibling) {
+                return sibling
+            }
+        }
+
+        // 3. Current working directory debug & release builds (Apple Silicon & Intel)
+        let cwd = fm.currentDirectoryPath
+        let candidates = [
+            "\(cwd)/.build/debug/MacFanHelper",
+            "\(cwd)/.build/release/MacFanHelper",
+            "\(cwd)/.build/arm64-apple-macos/debug/MacFanHelper",
+            "\(cwd)/.build/arm64-apple-macos/release/MacFanHelper",
+            "\(cwd)/.build/x86_64-apple-macos/debug/MacFanHelper",
+            "\(cwd)/.build/x86_64-apple-macos/release/MacFanHelper",
+            "\(cwd)/.build/apple/Products/Release/MacFanHelper",
+            "\(cwd)/.build/apple/Products/Debug/MacFanHelper",
+            "\(cwd)/.build/out/Products/Debug/MacFanHelper",
+            "\(cwd)/CoolMac.app/Contents/MacOS/MacFanHelper",
+            "\(cwd)/MacFanController.app/Contents/MacOS/MacFanHelper"
+        ]
+        for candidate in candidates {
+            if fm.isExecutableFile(atPath: candidate) {
+                return candidate
+            }
+        }
+
+        return nil
+    }
+
+    public func resolveInstallSourceHelperPath() -> String? {
+        return resolveBundledOrBuildHelperPath() ?? resolveHelperBinaryPath()
+    }
+
+    public func resolveHelperBinaryPath() -> String? {
+        let fm = FileManager.default
+
+        // 1. Prefer system-installed on-demand helper when configured with setuid root
+        if fm.isExecutableFile(atPath: Self.helperInstalledPath), isHelperSetuid(path: Self.helperInstalledPath) {
+            return Self.helperInstalledPath
+        }
+        if fm.isExecutableFile(atPath: Self.legacyLocalBinPath), isHelperSetuid(path: Self.legacyLocalBinPath) {
+            return Self.legacyLocalBinPath
+        }
+
+        // 2. Bundled or local build helper binary
+        if let localOrBundled = resolveBundledOrBuildHelperPath() {
+            return localOrBundled
+        }
+
+        // 3. Non-setuid system path fallback
+        if fm.isExecutableFile(atPath: Self.helperInstalledPath) {
+            return Self.helperInstalledPath
+        }
+
+        return nil
+    }
+
+    public func isHelperOwnedByRoot(path: String) -> Bool {
+        var statBuf = stat()
+        if stat(path, &statBuf) == 0 {
+            return statBuf.st_uid == 0
+        }
+        return false
+    }
+
+    public func isHelperSetuid(path: String) -> Bool {
+        var statBuf = stat()
+        if stat(path, &statBuf) == 0 {
+            let isSetUID = (statBuf.st_mode & S_ISUID) != 0
+            let isOwnedByRoot = (statBuf.st_uid == 0)
+            return isSetUID && isOwnedByRoot
+        }
+        return false
+    }
+
+    public func checkPrivilegeStatus() -> PrivilegedWriteMode {
+        if isRunningAsRoot {
+            return .directRoot
+        }
+
+        if let helper = resolveHelperBinaryPath(), isHelperSetuid(path: helper) {
+            return .privilegedHelper
+        }
+
+        return .unauthorized
+    }
+
+    public var canControlHardware: Bool {
+        return checkPrivilegeStatus() != .unauthorized
+    }
+
+    public var daemonStatus: String {
+        return canControlHardware ? "On-Demand SetUID Helper Ready (No Background Daemon)" : "Not Installed (Zero Background Daemons)"
+    }
+
+    private static func shellSingleQuoted(_ value: String) -> String {
+        return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private static func appleScriptDoubleQuoted(_ value: String) -> String {
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"" + escaped + "\""
+    }
+
+    public func isHelperBinaryUpToDate(installedPath: String) -> Bool {
+        let fm = FileManager.default
+        guard let sourcePath = resolveBundledOrBuildHelperPath(),
+              sourcePath != installedPath,
+              let srcData = fm.contents(atPath: sourcePath),
+              let dstData = fm.contents(atPath: installedPath) else {
+            return true
+        }
+        return srcData == dstData
+    }
+
+    public func authorize(completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        if isRunningAsRoot || canControlHardware {
+            completion(.success(()))
+            return
+        }
+
+        guard let helperSource = resolveInstallSourceHelperPath() else {
+            completion(.failure(SMCError.writeFailed("MacFanHelper executable could not be located.")))
+            return
+        }
+
+        let shCommand = "\(Self.shellSingleQuoted(helperSource)) install"
+        let script = "do shell script \(Self.appleScriptDoubleQuoted(shCommand)) with administrator privileges"
+
+        writerQueue.async {
+            var errorDict: NSDictionary?
+            let appleScript = NSAppleScript(source: script)
+            let result = appleScript?.executeAndReturnError(&errorDict)
+            let errorMsg = errorDict?[NSAppleScript.errorMessage] as? String
+            let isSuccess = (result != nil && errorDict == nil)
+
+            DispatchQueue.main.async {
+                if let msg = errorMsg {
+                    completion(.failure(SMCError.writeFailed(msg)))
+                } else if isSuccess {
+                    completion(.success(()))
+                } else {
+                    completion(.failure(SMCError.privilegedRequired))
+                }
+            }
+        }
+    }
+
+    /// Revokes elevated helper privileges, restores fans to Apple Auto mode, and removes the helper binary.
+    public func revokeAuthorization(completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        guard canControlHardware else {
+            completion(.success(()))
+            return
+        }
+
+        writerQueue.async { [weak self] in
+            guard let self else { return }
+
+            // 1. Try unprivileged self-removal via existing setuid helper (`MacFanHelper uninstall`)
+            if let helperPath = self.resolveHelperBinaryPath(), self.isHelperSetuid(path: helperPath) {
+                let res = self.executeHelperProcessSynchronously(
+                    resolvedPath: helperPath,
+                    arguments: ["uninstall"]
+                )
+                if case .success = res, !self.isHelperSetuid(path: Self.helperInstalledPath) {
+                    DispatchQueue.main.async { completion(.success(())) }
+                    return
+                }
+            }
+
+            // 2. Fallback if running an older helper without `uninstall` subcommand
+            let shCommand: String
+            if let source = self.resolveInstallSourceHelperPath() {
+                shCommand = "\(Self.shellSingleQuoted(source)) uninstall"
+            } else {
+                shCommand = "/bin/rm -f \(Self.shellSingleQuoted(Self.helperInstalledPath)) \(Self.shellSingleQuoted(Self.legacyLocalBinPath)) \(Self.shellSingleQuoted(Self.legacyLaunchDaemonPlistPath))"
+            }
+            let script = "do shell script \(Self.appleScriptDoubleQuoted(shCommand)) with administrator privileges"
+            var errorDict: NSDictionary?
+            let appleScript = NSAppleScript(source: script)
+            let result = appleScript?.executeAndReturnError(&errorDict)
+            let errorMsg = errorDict?[NSAppleScript.errorMessage] as? String
+            let isSuccess = (result != nil && errorDict == nil)
+
+            DispatchQueue.main.async {
+                if isSuccess {
+                    completion(.success(()))
+                } else if let msg = errorMsg {
+                    completion(.failure(SMCError.writeFailed(msg)))
+                } else {
+                    completion(.failure(SMCError.privilegedRequired))
+                }
+            }
+        }
+    }
+
+    public func setFanRPM(index: Int, rpm: Float, completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        guard index >= 0 && index < 16, rpm.isFinite else {
+            completion(.failure(SMCError.writeFailed("Invalid fan index or RPM value")))
+            return
+        }
+
+        if isRunningAsRoot {
+            do {
+                try SMCService.shared.writeFanMode(fanIndex: index, mode: .manual)
+                try SMCService.shared.writeFanTargetRPM(fanIndex: index, rpm: rpm)
+                completion(.success(()))
+            } catch {
+                completion(.failure(error))
+            }
+            return
+        }
+
+        runDirectHelperCommand(arguments: ["set-rpm", "\(index)", "\(rpm)"]) { [weak self] result in
+            guard let self = self else {
+                completion(result)
+                return
+            }
+            // If an older helper binary clamped 0 RPM to minRPM, fall back to set-mode 0 (Auto) without prompting for any password.
+            if rpm <= 1.0,
+               case .success = result,
+               let actualTarget = try? SMCService.shared.readNumber(key: "F\(index)Tg"),
+               actualTarget > 100.0 {
+                self.runDirectHelperCommand(arguments: ["set-mode", "\(index)", "0"], completion: completion)
+                return
+            }
+            completion(result)
+        }
+    }
+
+    public func setFanMode(index: Int, mode: FanMode, completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        guard index >= 0 && index < 16 else {
+            completion(.failure(SMCError.writeFailed("Invalid fan index")))
+            return
+        }
+
+        if isRunningAsRoot {
+            do {
+                try SMCService.shared.writeFanMode(fanIndex: index, mode: mode)
+                completion(.success(()))
+            } catch {
+                completion(.failure(error))
+            }
+            return
+        }
+
+        runDirectHelperCommand(arguments: ["set-mode", "\(index)", "\(mode.rawValue)"], completion: completion)
+    }
+
+    private func restoreFansDirectlyAsRoot() -> Result<Void, Error> {
+        let fanCount = SMCService.shared.readFanCount()
+        var lastError: Error?
+        for i in 0..<fanCount {
+            do {
+                try SMCService.shared.writeFanMode(fanIndex: i, mode: .auto)
+            } catch {
+                lastError = error
+            }
+        }
+        if (try? SMCService.shared.readKeyInfo(key: "FS! ")) != nil {
+            try? SMCService.shared.writeKeyRaw(key: "FS! ", bytes: [0, 0], dataType: "ui16")
+        }
+        if let err = lastError {
+            return .failure(err)
+        }
+        return .success(())
+    }
+
+    public func restoreAllFansToAuto(completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        if isRunningAsRoot {
+            completion(restoreFansDirectlyAsRoot())
+            return
+        }
+
+        runDirectHelperCommand(arguments: ["reset-auto"], completion: completion)
+    }
+
+    public func setLowPowerMode(enabled: Bool, completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        let argVal = enabled ? "1" : "0"
+
+        if isRunningAsRoot {
+            writerQueue.async {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+                p.arguments = ["-a", "lowpowermode", argVal]
+                do {
+                    try p.run()
+                    p.waitUntilExit()
+                    let ok = (p.terminationStatus == 0)
+                    DispatchQueue.main.async {
+                        if ok {
+                            completion(.success(()))
+                        } else {
+                            completion(.failure(SMCError.writeFailed("pmset exited with status \(p.terminationStatus)")))
+                        }
+                    }
+                } catch {
+                    DispatchQueue.main.async { completion(.failure(error)) }
+                }
+            }
+            return
+        }
+
+        if let helperPath = resolveHelperBinaryPath(), isHelperSetuid(path: helperPath) {
+            writerQueue.async { [weak self] in
+                guard let self = self else { return }
+                let result = self.executeHelperProcessSynchronously(
+                    resolvedPath: helperPath,
+                    arguments: ["set-lpm", argVal]
+                )
+                switch result {
+                case .success:
+                    DispatchQueue.main.async { completion(.success(())) }
+                case .failure:
+                    self.runElevatedLowPowerModeFallback(argVal: argVal, completion: completion)
+                }
+            }
+            return
+        }
+
+        runElevatedLowPowerModeFallback(argVal: argVal, completion: completion)
+    }
+
+    private func runElevatedLowPowerModeFallback(argVal: String, completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        // Only run the single pmset command without silently installing any helper binary
+        let shCommand = "/usr/bin/pmset -a lowpowermode \(argVal)"
+        let script = "do shell script \(Self.appleScriptDoubleQuoted(shCommand)) with administrator privileges"
+
+        writerQueue.async {
+            var errorDict: NSDictionary?
+            let appleScript = NSAppleScript(source: script)
+            let result = appleScript?.executeAndReturnError(&errorDict)
+            let errorMsg = errorDict?[NSAppleScript.errorMessage] as? String
+            let isSuccess = (result != nil && errorDict == nil)
+
+            DispatchQueue.main.async {
+                if isSuccess {
+                    completion(.success(()))
+                } else if let msg = errorMsg {
+                    completion(.failure(SMCError.writeFailed(msg)))
+                } else {
+                    completion(.failure(SMCError.privilegedRequired))
+                }
+            }
+        }
+    }
+
+    /// Synchronously restores Apple native Auto fan control before process termination without main-queue deadlock.
+    public func restoreAllFansToAutoSynchronously(timeout: TimeInterval = 1.5) {
+        if isRunningAsRoot {
+            _ = restoreFansDirectlyAsRoot()
+            return
+        }
+
+        guard let helperPath = resolveHelperBinaryPath(), isHelperSetuid(path: helperPath) else {
+            return
+        }
+
+        let sema = DispatchSemaphore(value: 0)
+        writerQueue.async {
+            _ = self.executeHelperProcessSynchronously(resolvedPath: helperPath, arguments: ["reset-auto"])
+            sema.signal()
+        }
+        _ = sema.wait(timeout: .now() + timeout)
+    }
+
+    private func executeHelperProcessSynchronously(
+        resolvedPath: String,
+        arguments: [String]
+    ) -> Result<Void, Error> {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: resolvedPath)
+        process.arguments = arguments
+
+        let pipe = Pipe()
+        process.standardError = pipe
+        process.standardOutput = pipe
+
+        do {
+            try process.run()
+            // Read pipe output BEFORE waitUntilExit to prevent pipe buffer fill deadlock
+            let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+
+            if process.terminationStatus == 0 {
+                return .success(())
+            } else {
+                let msg = String(data: outputData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let errText = (msg != nil && !msg!.isEmpty) ? msg! : "Helper exit code: \(process.terminationStatus)"
+                if errText.contains("privileges required") || process.terminationStatus == 2 {
+                    return .failure(SMCError.privilegedRequired)
+                } else {
+                    return .failure(SMCError.writeFailed(errText))
+                }
+            }
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func runDirectHelperCommand(arguments: [String], completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        guard let resolvedPath = resolveHelperBinaryPath(), isHelperSetuid(path: resolvedPath) else {
+            DispatchQueue.main.async {
+                completion(.failure(SMCError.privilegedRequired))
+            }
+            return
+        }
+
+        writerQueue.async { [weak self] in
+            guard let self = self else { return }
+            let result = self.executeHelperProcessSynchronously(
+                resolvedPath: resolvedPath,
+                arguments: arguments
+            )
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+    }
+}
