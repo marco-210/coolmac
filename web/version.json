@@ -2,7 +2,7 @@
   "version": "1.3.3",
   "build": 12,
   "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
-  "sha256": "3e2737ead983bb5b20b94a05f41ea0249d91d89bf680e34666ef52bcaa9d308e",
-  "publishedAt": "2026-11-17T16:50:50Z",
+  "sha256": "04edaf90aa8ba7084e4e36b5a7a947d7188b28eb681d3a3022df681c672c1c7c",
+  "publishedAt": "2026-11-17T17:06:52Z",
   "releaseNotes": "Optimized closed-UI telemetry polling to 5.0 seconds, fixed ghost dashboard auto-launch leak, and added display sleep & window occlusion awareness for near-zero background energy consumption."
 }

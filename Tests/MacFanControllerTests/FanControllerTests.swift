@@ -1005,6 +1005,13 @@ final class FanControllerTests: XCTestCase {
         // Post screensDidWakeNotification
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
         XCTAssertFalse(vm.isScreenSleeping)
+
+        // Post system willSleepNotification & didWakeNotification
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        XCTAssertTrue(vm.isScreenSleeping)
+
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertFalse(vm.isScreenSleeping)
     }
 
     @MainActor
@@ -1021,6 +1028,12 @@ final class FanControllerTests: XCTestCase {
         XCTAssertEqual(vm.selectedDashboardSection, .menuBar)
         XCTAssertTrue(vm.isDashboardVisible)
 
+        // Verify window is non-restorable to prevent ghost launch on reboot
+        let openWindows = NSApplication.shared.windows.filter { $0.title == "CoolMac" || $0.title == "CoolMac Settings" }
+        for win in openWindows {
+            XCTAssertFalse(win.isRestorable, "Dashboard window must have isRestorable == false")
+        }
+
         // Test window occlusion notification updates visibility
         // Miniaturize sets dashboard visible to false
         controller.windowDidMiniaturize(Notification(name: NSWindow.didMiniaturizeNotification))
@@ -1033,5 +1046,48 @@ final class FanControllerTests: XCTestCase {
         // Close window sets visible to false
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         XCTAssertFalse(vm.isDashboardVisible)
+    }
+
+    @MainActor
+    func testBackgroundWatchdogRecoveryWhenTrippedAndClosedUI() {
+        let suiteName = "com.coolmac.tests.watchdog.recovery.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+
+        vm.isSimulatedMode = true
+        vm.setPopoverVisible(false)
+        vm.setDashboardVisible(false)
+        XCTAssertFalse(vm.isAnyUIVisible)
+
+        // Configure menu bar to not request temps so background thermals depend on override/tripped state
+        vm.updateMenuBarSettings(MenuBarDisplaySettings(
+            showIcon: true,
+            showPercentage: false,
+            showRPM: false,
+            showCPUTemp: false,
+            showGPUTemp: false,
+            showPowerWatts: false,
+            showBatteryPercent: false
+        ))
+
+        // Trip the watchdog with manual override at critical temp
+        vm.selectPreset(.manualFixed)
+        vm.cpuTemperature = 96.5
+        vm.checkSafetyWatchdog()
+
+        XCTAssertTrue(vm.isSafetyTripped)
+        XCTAssertEqual(vm.activeSelection, .builtin(.auto))
+        XCTAssertNotNil(vm.safetyMessage)
+
+        // In the background with UI closed and activeSelection now Auto,
+        // isSafetyTripped MUST keep background thermals active until cooled!
+        vm.cpuTemperature = 78.0
+        vm.checkSafetyWatchdog()
+
+        XCTAssertFalse(vm.isSafetyTripped, "Watchdog must clear tripped state once temperature cools below 88°C")
+        XCTAssertNil(vm.safetyMessage)
     }
 }

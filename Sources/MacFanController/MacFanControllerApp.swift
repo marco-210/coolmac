@@ -19,6 +19,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboardController?.show(section: section)
         }
         AutoUpdateService.shared.startAutomaticUpdateScheduler()
+
+        // Ensure no ghost SwiftUI settings or restoration windows remain onscreen at launch
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for win in NSApplication.shared.windows where win != self.dashboardWindowController?.window {
+                win.isRestorable = false
+                win.orderOut(nil)
+                win.close()
+            }
+        }
     }
 
     public func openDashboardWindow(section: DashboardSection? = nil) {
@@ -98,8 +108,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         dashboardWindowController?.show(section: .cooling)
     }
 
-    @objc private func handleMenuOpenSettings() {
+    @objc public func showSettingsWindow(_ sender: Any?) {
         dashboardWindowController?.show(section: .menuBar)
+    }
+
+    @objc private func handleMenuOpenSettings() {
+        showSettingsWindow(nil)
     }
 
     @objc private func handleMenuCheckForUpdates() {
@@ -233,10 +247,6 @@ public struct MacFanControllerApp: App {
         Settings {
             EmptyView()
                 .frame(width: 0, height: 0)
-                .onAppear {
-                    NSApplication.shared.keyWindow?.close()
-                    (NSApplication.shared.delegate as? AppDelegate)?.openDashboardWindow(section: .menuBar)
-                }
         }
     }
 }

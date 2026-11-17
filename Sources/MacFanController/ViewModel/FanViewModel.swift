@@ -93,6 +93,8 @@ public final class FanViewModel: @unchecked Sendable {
     private var powerStateObserver: NSObjectProtocol?
     private var screenSleepObserver: NSObjectProtocol?
     private var screenWakeObserver: NSObjectProtocol?
+    private var systemSleepObserver: NSObjectProtocol?
+    private var systemWakeObserver: NSObjectProtocol?
     private var hasHandledTermination: Bool = false
     private var lastTickTime: Date = Date()
     private var latestSnapshot: TelemetrySnapshot?
@@ -138,6 +140,14 @@ public final class FanViewModel: @unchecked Sendable {
         if let observer = screenWakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             screenWakeObserver = nil
+        }
+        if let observer = systemSleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            systemSleepObserver = nil
+        }
+        if let observer = systemWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            systemWakeObserver = nil
         }
     }
 
@@ -619,6 +629,26 @@ public final class FanViewModel: @unchecked Sendable {
             self.isScreenSleeping = false
             self.resumeTelemetryAfterWake()
         }
+
+        systemSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.isScreenSleeping = true
+            self.pauseTelemetryForSleep()
+        }
+
+        systemWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.isScreenSleeping = false
+            self.resumeTelemetryAfterWake()
+        }
     }
 
     private func pauseTelemetryForSleep() {
@@ -679,6 +709,7 @@ public final class FanViewModel: @unchecked Sendable {
             let needsBackgroundThermals = menuBarSettings.showCPUTemp
                 || menuBarSettings.showGPUTemp
                 || activeSelection != .builtin(.auto)
+                || isSafetyTripped
             let needsMenuWatts = menuBarSettings.showPowerWatts
                 || (menuBarSettings.iconStyle == .trioRing && menuBarSettings.trioCenterSlot == .powerWatts)
 

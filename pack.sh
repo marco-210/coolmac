@@ -45,6 +45,7 @@ if [ -d "web" ]; then
   echo "=== Syncing DMG & version.json to web/ ==="
   cp CoolMac.dmg web/CoolMac.dmg
   cp CoolMac.dmg web/MacFanController.dmg
+  sed -i '' -E "s/<span class=\"cmd-hash\">[a-f0-9]{64}<\/span>/<span class=\"cmd-hash\">${SHA256}<\/span>/g" web/index.html
   cat > web/version.json <<EOF
 {
   "version": "${VERSION}",

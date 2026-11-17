@@ -10,7 +10,7 @@ private final class KeyableDashboardWindow: NSWindow {
 @MainActor
 public final class DashboardWindowController: NSObject, NSWindowDelegate {
     private let viewModel: FanViewModel
-    private var window: NSWindow?
+    public private(set) var window: NSWindow?
 
     public init(viewModel: FanViewModel) {
         self.viewModel = viewModel
@@ -137,6 +137,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var appResignObserver: NSObjectProtocol?
     private var screenSleepObserver: NSObjectProtocol?
     private var screenWakeObserver: NSObjectProtocol?
+    private var systemSleepObserver: NSObjectProtocol?
+    private var systemWakeObserver: NSObjectProtocol?
     private var isScreenSleeping = false
     private var isObserving = true
 
@@ -288,6 +290,30 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
                 self.observeAndRenderMenuBarButton()
             }
         }
+
+        systemSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.isScreenSleeping = true
+                self.stopFanSpinTimer()
+            }
+        }
+
+        systemWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.isScreenSleeping = false
+                self.observeAndRenderMenuBarButton()
+            }
+        }
     }
 
     private func removeScreenSleepObservers() {
@@ -298,6 +324,14 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         if let observer = screenWakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             screenWakeObserver = nil
+        }
+        if let observer = systemSleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            systemSleepObserver = nil
+        }
+        if let observer = systemWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            systemWakeObserver = nil
         }
     }
 
