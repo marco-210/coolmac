@@ -133,6 +133,14 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
 
+    public var statusItemButton: NSStatusBarButton? {
+        statusItem.button
+    }
+
+    public var isPopoverShown: Bool {
+        popover.isShown || viewModel.isPopoverVisible
+    }
+
     private var lastPresentedState: MenuBarButtonPresentationState?
     private var appResignObserver: NSObjectProtocol?
     private var screenSleepObserver: NSObjectProtocol?
@@ -141,6 +149,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var systemWakeObserver: NSObjectProtocol?
     private var isScreenSleeping = false
     private var isObserving = true
+    private var lastPopoverClosedUptime: TimeInterval = 0
 
     private var fanSpinTimer: Timer?
     private var fanSpinInterval: TimeInterval = 0
@@ -449,11 +458,17 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     public func togglePopover() {
-        if popover.isShown {
+        if popover.isShown || viewModel.isPopoverVisible {
             closePopover()
-        } else {
-            showPopover()
+            return
         }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastPopoverClosedUptime < 0.25 {
+            return
+        }
+
+        showPopover()
     }
 
     public func showPopover() {
@@ -475,17 +490,22 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController = hosting
 
         viewModel.setPopoverVisible(true)
-        NSApplication.shared.activate()
+        NSApplication.shared.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
         installAppResignObserver()
     }
 
     public func closePopover() {
-        guard popover.isShown else { return }
-        popover.performClose(nil)
+        guard popover.isShown || viewModel.isPopoverVisible else { return }
+        lastPopoverClosedUptime = ProcessInfo.processInfo.systemUptime
+        popover.close()
+        viewModel.setPopoverVisible(false)
+        popover.contentViewController = nil
     }
 
     public func popoverDidClose(_ notification: Notification) {
+        lastPopoverClosedUptime = ProcessInfo.processInfo.systemUptime
         removeAppResignObserver()
         viewModel.setPopoverVisible(false)
         popover.contentViewController = nil
@@ -499,7 +519,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.closePopover()
+                guard let self = self, self.popover.isShown else { return }
+                self.closePopover()
             }
         }
     }
@@ -569,9 +590,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         quitItem.target = self
         menu.addItem(quitItem)
 
-        statusItem.menu = menu
-        button.performClick(nil)
-        statusItem.menu = nil
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 
     @objc private func menuRevokeAuthorization() {

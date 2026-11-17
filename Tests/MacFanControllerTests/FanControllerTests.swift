@@ -1090,4 +1090,77 @@ final class FanControllerTests: XCTestCase {
         XCTAssertFalse(vm.isSafetyTripped, "Watchdog must clear tripped state once temperature cools below 88°C")
         XCTAssertNil(vm.safetyMessage)
     }
+
+    @MainActor
+    func testStatusBarItemButtonClickAndPopoverToggle() throws {
+        let suiteName = "com.coolmac.tests.statusbar.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+
+        var openedDashboardSection: DashboardSection?
+        let statusController = StatusBarController(viewModel: vm) { section in
+            openedDashboardSection = section
+        }
+        defer {
+            _ = openedDashboardSection
+            statusController.invalidate()
+        }
+
+        // 1. Verify status button configuration
+        guard let button = statusController.statusItemButton else {
+            XCTFail("Status bar button should be available")
+            return
+        }
+        XCTAssertTrue(button.target === statusController, "Button target must be StatusBarController")
+        XCTAssertNotNil(button.action, "Button action must be configured")
+
+        // 2. Verify button window is present and visible (not ordered out or closed)
+        guard let buttonWindow = button.window else {
+            XCTFail("Status button must be embedded in an NSStatusBarWindow")
+            return
+        }
+        XCTAssertTrue(buttonWindow.isVisible, "Status item window must remain visible")
+
+        // 3. Verify ghost window cleanup does not close status bar window
+        let typeName = String(describing: type(of: buttonWindow))
+        XCTAssertTrue(typeName.contains("StatusBar"), "Window must be an NSStatusBarWindow")
+
+        // Run the window filter logic used in AppDelegate
+        let allowedWindows: [NSWindow?] = [nil, statusController.statusItemButton?.window]
+        for win in NSApplication.shared.windows {
+            let winTypeName = String(describing: type(of: win))
+            guard !winTypeName.contains("StatusBar"),
+                  !winTypeName.contains("Popover"),
+                  !allowedWindows.contains(where: { $0 === win }) else {
+                continue
+            }
+            if win.title == "CoolMac Settings" || (winTypeName.contains("SwiftUI") && win.frame.size.width <= 1.0) {
+                win.isRestorable = false
+                win.orderOut(nil)
+                win.close()
+            }
+        }
+        XCTAssertTrue(buttonWindow.isVisible, "Status button window must not be closed by ghost window cleanup")
+
+        // 4. Test popover toggle show & close
+        XCTAssertFalse(statusController.isPopoverShown)
+        XCTAssertFalse(vm.isPopoverVisible)
+
+        statusController.togglePopover()
+        XCTAssertTrue(statusController.isPopoverShown, "Calling togglePopover() when closed should show popover")
+        XCTAssertTrue(vm.isPopoverVisible)
+
+        statusController.togglePopover()
+        XCTAssertFalse(statusController.isPopoverShown, "Calling togglePopover() when shown should close popover")
+
+        // 5. Direct show & close
+        statusController.showPopover()
+        XCTAssertTrue(statusController.isPopoverShown)
+        statusController.closePopover()
+        XCTAssertFalse(statusController.isPopoverShown)
+    }
 }

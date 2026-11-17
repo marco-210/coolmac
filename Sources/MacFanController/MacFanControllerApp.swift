@@ -20,13 +20,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         AutoUpdateService.shared.startAutomaticUpdateScheduler()
 
-        // Ensure no ghost SwiftUI settings or restoration windows remain onscreen at launch
+        // Ensure no ghost SwiftUI settings or restoration windows remain onscreen at launch,
+        // without disturbing the active NSStatusItem status bar window or popover.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            for win in NSApplication.shared.windows where win != self.dashboardWindowController?.window {
-                win.isRestorable = false
-                win.orderOut(nil)
-                win.close()
+            for win in NSApplication.shared.windows {
+                let typeName = String(describing: type(of: win))
+                guard !typeName.contains("StatusBar"),
+                      !typeName.contains("Popover"),
+                      win !== self.dashboardWindowController?.window,
+                      win !== self.statusBarController?.statusItemButton?.window else {
+                    continue
+                }
+                if win.title == "CoolMac Settings" || (typeName.contains("SwiftUI") && win.frame.size.width <= 1.0) {
+                    win.isRestorable = false
+                    win.orderOut(nil)
+                    win.close()
+                }
             }
         }
     }
@@ -249,7 +259,9 @@ public struct MacFanControllerApp: App {
                 .frame(width: 0, height: 0)
                 .onAppear {
                     for win in NSApplication.shared.windows {
-                        if win.title == "CoolMac Settings" || win.frame.size.width <= 1.0 {
+                        let typeName = String(describing: type(of: win))
+                        guard !typeName.contains("StatusBar"), !typeName.contains("Popover") else { continue }
+                        if win.title == "CoolMac Settings" || (typeName.contains("SwiftUI") && win.frame.size.width <= 1.0) {
                             win.isRestorable = false
                             win.orderOut(nil)
                             win.close()

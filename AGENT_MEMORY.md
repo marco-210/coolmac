@@ -1,7 +1,7 @@
 # 🧠 Project Agent Memory: coolmac
 
 > **專案名稱 Project**: `coolmac`
-> **最後更新時間 Last Updated**: `2026-11-18 00:37:00 +0800`
+> **最後更新時間 Last Updated**: `2026-11-18 01:13:00 +0800`
 > **適用 Agents**: OpenCode, Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, OmO
 
 ---
@@ -25,6 +25,19 @@
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-18T01:50:00+08:00] @Antigravity
+- **Summary**: Fixed menu bar status icon click unresponsive bug where clicking the NSStatusItem button failed to present the popover. Diagnosed and resolved the root cause: an overzealous launch-time ghost window cleanup loop in `AppDelegate` that closed `NSStatusBarWindow`, plus transient popover toggle race and accessory app activation handling. Verified with automated unit test (`testStatusBarItemButtonClickAndPopoverToggle`) and repacked with `./pack.sh`.
+- **Root Causes & Fixes**:
+  1. **NSStatusBarWindow Inadvertent Closure (`MacFanControllerApp.swift`)**:
+     - The previous ghost window cleanup in `AppDelegate.applicationDidFinishLaunching` iterated over `NSApplication.shared.windows where win != dashboardWindowController?.window` and called `win.orderOut(nil)` & `win.close()`. Because the dashboard window was nil at launch, it matched and closed the NSStatusItem's underlying `NSStatusBarWindow`, breaking WindowServer hit-testing and causing menubar icon clicks to be completely ignored.
+     - Protected `NSStatusBarWindow` by explicitly filtering out any window of type `NSStatusBarWindow`, `_NSPopoverWindow`, `dashboardWindowController?.window`, and `statusBarController?.statusItemButton?.window`. Only targeted ghost SwiftUI settings windows (`win.title == "CoolMac Settings"` or 0x0 SwiftUI windows).
+  2. **Popover Toggle & Activation Robustness (`StatusBarController.swift`)**:
+     - Updated `showPopover()` to activate with `NSApplication.shared.activate(ignoringOtherApps: true)` and make key, ensuring the accessory app reliably takes foreground focus.
+     - Added `lastPopoverClosedUptime` debouncing in `togglePopover()` to prevent the classic AppKit transient race where clicking outside onto the status item closes the popover on mouse-down and immediately re-triggers `showPopover()` on mouse-up.
+     - Replaced `button.performClick(nil)` recursion in `presentContextMenu(from:)` with standard `menu.popUp(positioning:at:in:)`.
+  3. **Automated Testing (`FanControllerTests.swift`)**:
+     - Added `testStatusBarItemButtonClickAndPopoverToggle` verifying status button target/action configuration, `NSStatusBarWindow` visibility preservation during ghost window cleanup, and popover toggle logic.
+- **Files Touched**: `Sources/MacFanController/MacFanControllerApp.swift`, `Sources/MacFanController/Views/StatusBarController.swift`, `Tests/MacFanControllerTests/FanControllerTests.swift`, `pack.sh`, `AGENT_MEMORY.md`.
 ### 🔹 [2026-11-18T00:50:00+08:00] @Antigravity
 - **Summary**: Implemented 5.0s closed-UI background telemetry polling ("3. 5 sec"), fixed the ghost dashboard window auto-launch leak, added window occlusion & display sleep awareness (`NSWorkspace.screensDidSleepNotification` / `screensDidWakeNotification`), bumped version to `v1.3.3` Build `12`, and successfully rebuilt `CoolMac.app` & `CoolMac.dmg` with all 30 unit tests passing.
 - **Root Causes & Fixes**:

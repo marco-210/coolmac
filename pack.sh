@@ -53,7 +53,7 @@ if [ -d "web" ]; then
   "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
   "sha256": "${SHA256}",
   "publishedAt": "${PUBLISHED_AT}",
-  "releaseNotes": "Optimized closed-UI telemetry polling to 5.0 seconds, fixed ghost dashboard auto-launch leak, and added display sleep & window occlusion awareness for near-zero background energy consumption."
+  "releaseNotes": "Fixed menu bar status icon click event handling and popover presentation, eliminated NSStatusBarWindow close regression, and improved context menu positioning."
 }
 EOF
 fi
