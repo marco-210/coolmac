@@ -247,6 +247,15 @@ public struct MacFanControllerApp: App {
         Settings {
             EmptyView()
                 .frame(width: 0, height: 0)
+                .onAppear {
+                    for win in NSApplication.shared.windows {
+                        if win.title == "CoolMac Settings" || win.frame.size.width <= 1.0 {
+                            win.isRestorable = false
+                            win.orderOut(nil)
+                            win.close()
+                        }
+                    }
+                }
         }
     }
 }
