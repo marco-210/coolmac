@@ -146,8 +146,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var screenWakeObserver: NSObjectProtocol?
     private var systemSleepObserver: NSObjectProtocol?
     private var systemWakeObserver: NSObjectProtocol?
-    private var mouseEventMonitor: Any?
     private var isClosingFromStatusItemClick = false
+    private var lastCloseFromStatusButtonClickUptime: TimeInterval = 0
     private var isScreenSleeping = false
     private var isObserving = true
 
@@ -173,7 +173,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.delegate = self
 
         configureStatusButton()
-        setupMouseEventMonitor()
         setupScreenSleepObservers()
         observeAndRenderMenuBarButton()
     }
@@ -182,7 +181,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         isObserving = false
         stopFanSpinTimer()
         removeScreenSleepObservers()
-        removeMouseEventMonitor()
         popover.contentViewController = nil
         NSStatusBar.system.removeStatusItem(statusItem)
     }
@@ -191,53 +189,30 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         guard let button = statusItem.button else { return }
         button.target = self
         button.action = #selector(handleStatusBarClick(_:))
-        button.sendAction(on: [.leftMouseUp])
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.imageHugsTitle = true
         button.imageScaling = .scaleNone
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
         button.toolTip = FanViewModel.isBoostEdition ? "CoolMac Boost (High Power)" : "CoolMac"
     }
 
-    private func setupMouseEventMonitor() {
-        guard mouseEventMonitor == nil else { return }
-        mouseEventMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown]
-        ) { [weak self] event in
-            guard let self = self,
-                  let button = self.statusItem.button else {
-                return event
-            }
-
-            let isClickOnButton = (event.window === button.window) || self.isMouseOverStatusButton()
-
-            if isClickOnButton && (event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))) {
-                self.closePopover()
-                self.presentContextMenu(from: button)
-                return nil
-            }
-
-            if isClickOnButton && event.type == .leftMouseDown {
-                if self.isPopoverShown {
-                    self.isClosingFromStatusItemClick = true
-                    self.closePopover()
+    func isClickOnStatusButton(event: NSEvent? = nil) -> Bool {
+        guard let button = statusItem.button, let window = button.window else { return false }
+        let mouseLoc = NSEvent.mouseLocation
+        let buttonScreenRect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        if buttonScreenRect.insetBy(dx: -4, dy: -4).contains(mouseLoc) {
+            return true
+        }
+        if let event {
+            let isSameWindow = (event.window === window) || (event.windowNumber != 0 && event.windowNumber == window.windowNumber)
+            if isSameWindow {
+                let pointInButton = button.convert(event.locationInWindow, from: nil)
+                if button.bounds.insetBy(dx: -4, dy: -4).contains(pointInButton) {
+                    return true
                 }
             }
-
-            return event
         }
-    }
-
-    private func isMouseOverStatusButton() -> Bool {
-        guard let button = statusItem.button, let window = button.window else { return false }
-        let buttonScreenRect = window.convertToScreen(button.convert(button.bounds, to: nil))
-        return buttonScreenRect.insetBy(dx: -2, dy: -2).contains(NSEvent.mouseLocation)
-    }
-
-    private func removeMouseEventMonitor() {
-        if let monitor = mouseEventMonitor {
-            NSEvent.removeMonitor(monitor)
-            mouseEventMonitor = nil
-        }
+        return false
     }
 
     private func observeAndRenderMenuBarButton() {
@@ -315,6 +290,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             button.image = nil
             button.imagePosition = .noImage
             button.title = state.labelText.isEmpty ? "Fan" : state.labelText
+        }
+
+        if isPopoverShown {
+            button.isHighlighted = true
         }
     }
 
@@ -494,12 +473,17 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
         if let event = NSApplication.shared.currentEvent,
             event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {
+            closePopover()
             presentContextMenu(from: sender)
             return
         }
 
-        if isClosingFromStatusItemClick {
-            isClosingFromStatusItemClick = false
+        let now = ProcessInfo.processInfo.systemUptime
+        let closedRecentlyByThisButton = isClosingFromStatusItemClick || (now - lastCloseFromStatusButtonClickUptime < 0.5)
+        isClosingFromStatusItemClick = false
+        lastCloseFromStatusButtonClickUptime = 0
+
+        if closedRecentlyByThisButton {
             return
         }
 
@@ -535,11 +519,11 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController = hosting
 
         isClosingFromStatusItemClick = false
+        lastCloseFromStatusButtonClickUptime = 0
         viewModel.setPopoverVisible(true)
         button.isHighlighted = true
         NSApplication.shared.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
     }
 
     public func closePopover() {
@@ -550,22 +534,26 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.contentViewController = nil
     }
 
-    public func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        if isMouseOverStatusButton() {
+    @discardableResult
+    func notifyPopoverShouldClose(event: NSEvent? = nil) -> Bool {
+        let effEvent = event ?? NSApplication.shared.currentEvent
+        if isClickOnStatusButton(event: effEvent) {
             isClosingFromStatusItemClick = true
+            lastCloseFromStatusButtonClickUptime = ProcessInfo.processInfo.systemUptime
         }
         return true
     }
 
+    public func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        notifyPopoverShouldClose()
+    }
+
     public func popoverWillClose(_ notification: Notification) {
-        if isMouseOverStatusButton() {
-            isClosingFromStatusItemClick = true
-        }
+        notifyPopoverShouldClose()
     }
 
     public func popoverDidClose(_ notification: Notification) {
         statusItem.button?.isHighlighted = false
-        isClosingFromStatusItemClick = false
         viewModel.setPopoverVisible(false)
         popover.contentViewController = nil
     }

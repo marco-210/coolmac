@@ -1273,5 +1273,45 @@ final class FanControllerTests: XCTestCase {
         XCTAssertTrue(statusController.isPopoverShown)
         postClickOnStatusButton()
         XCTAssertFalse(statusController.isPopoverShown)
+
+        // Test 8: Simulate real macOS transient dismissal on status button click
+        // When popover is shown and user clicks status button:
+        // AppKit invokes popoverShouldClose while mouse is down on button.
+        statusController.showPopover()
+        XCTAssertTrue(statusController.isPopoverShown)
+
+        // Synthesize an event targeting button window (simulating mouse down on status item)
+        let buttonCenterInWindow = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        let clickEvent = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: buttonCenterInWindow,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: button.window?.windowNumber ?? 0,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1.0
+        )
+        // Verify hit test on button
+        XCTAssertTrue(statusController.isClickOnStatusButton(event: clickEvent))
+
+        // Notify delegate that outside click occurred on status item
+        let shouldClose = statusController.notifyPopoverShouldClose(event: clickEvent)
+        XCTAssertTrue(shouldClose)
+
+        // In real macOS, AppKit closes the popover on mouse down
+        statusController.closePopover()
+        XCTAssertFalse(statusController.isPopoverShown)
+
+        // Now mouse-up arrives at button. It should consume the close and NOT reopen.
+        button.performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(statusController.isPopoverShown, "Status button mouse-up following status button close must not reopen popover")
+
+        // Next user click cleanly re-opens
+        button.performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(statusController.isPopoverShown, "Subsequent user click must cleanly open the popover")
     }
 }
