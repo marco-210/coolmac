@@ -34,6 +34,7 @@
         <a href="#architecture" data-i18n="nav.architecture">Safety &amp; SMC</a>
         <a href="#install" data-i18n="nav.install">Setup</a>
         <a href="#faq" data-i18n="nav.faq">FAQ</a>
+        <a href="./boost" style="color: var(--cyan-accent); font-weight: 600;">🚀 Boost</a>
       </nav>
 
       <div class="nav-actions">
@@ -63,6 +64,7 @@
       <a href="#architecture"><span data-i18n="nav.architecture">Safety &amp; SMC</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></a>
       <a href="#install"><span data-i18n="nav.install">Setup</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></a>
       <a href="#faq"><span data-i18n="nav.faq">FAQ</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></a>
+      <a href="./boost" style="color: var(--cyan-accent);"><span style="font-weight: 600;">🚀 Boost Edition</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></a>
       <a href="#download"><span data-i18n="nav.download">Download Free</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></a>
     </nav>
     <div class="mobile-drawer-foot">
@@ -90,11 +92,16 @@
           <div class="hero-actions">
             <a class="btn btn-primary btn-lg" href="./CoolMac.dmg" download="CoolMac.dmg">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 20h16"/></svg>
-              <span data-i18n="hero.ctaDownload">Download for Mac</span>
-              <span class="btn-tag">v1.3.3 · DMG</span>
+              <span data-i18n="hero.ctaDownload">Download Low Power</span>
+              <span class="btn-tag">🍃 5s Eco · 1.8 MB</span>
+            </a>
+            <a class="btn btn-primary btn-lg dl-btn-boost" href="./CoolMac-Boost.dmg" download="CoolMac-Boost.dmg">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+              <span data-i18n="hero.ctaBoost">Download Boost</span>
+              <span class="btn-tag" style="background: rgba(255,255,255,0.2);">🚀 1s Turbo · 1.8 MB</span>
             </a>
             <a class="btn btn-secondary btn-lg" href="#simulator">
-              <span data-i18n="hero.ctaSim">Open Dashboard Simulator</span>
+              <span data-i18n="hero.ctaSim">Open Simulator</span>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
             </a>
           </div>
@@ -1136,23 +1143,25 @@
           <p data-i18n="dl.sub">100% free release. Native Swift 6 binary with zero-daemon MacFanHelper for fan curves, Plug-In Auto Mode &amp; live AppleSMC power telemetry.</p>
         </header>
 
-        <div class="download-layout">
+        <div class="dl-dual-grid">
+          <!-- Card 1: Low Power Edition -->
           <article class="dl-flagship-card">
             <div>
+              <span class="dl-edition-badge is-eco" data-i18n="dl.lowPowerBadge">🍃 Low Power · Battery Optimized</span>
               <div class="dl-app-row">
                 <img src="./assets/app-icon.png?v=4" alt="CoolMac app icon" width="64" height="64">
                 <div class="dl-app-meta">
                   <h3>CoolMac</h3>
-                  <p data-i18n="dl.cardSub">v1.3.3 Stable · macOS 14.0 Sonoma, 15.0 Sequoia &amp; newer</p>
+                  <p data-i18n="dl.lowPowerSub">v1.3.3 Low Power · 5.0s Smart Background Polling</p>
                 </div>
               </div>
 
               <ul class="dl-feature-checks">
+                <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.lowPowerF1">5.0s adaptive background polling (&lt;0.02 W)</span></li>
+                <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.lowPowerF2">Screen sleep telemetry auto-suspension</span></li>
                 <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.f1">5 presets + 4-point curve &amp; 0 RPM detent</span></li>
                 <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.f2">Plug-In Auto Mode (AC vs Battery rules)</span></li>
                 <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.f3">Real-time AppleSMC Power Sankey rails</span></li>
-                <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.f4">2×2 Quad Battery &amp; Power History Graphs</span></li>
-                <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.f5">95°C CPU watchdog &amp; 64+ silicon sensors</span></li>
                 <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.f6">Zero Dock &amp; zero daemon (LSUIElement)</span></li>
               </ul>
             </div>
@@ -1160,7 +1169,7 @@
             <div class="dl-cta-stack">
               <a class="btn btn-primary btn-lg" href="./CoolMac.dmg" download="CoolMac.dmg">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 20h16"/></svg>
-                <span data-i18n="dl.btn">Download CoolMac.dmg</span>
+                <span data-i18n="dl.lowPowerBtn">Download Low Power (DMG)</span>
                 <span class="btn-tag">1.8 MB</span>
               </a>
               <div class="dl-meta-line">
@@ -1168,34 +1177,123 @@
                 <span data-i18n="dl.freeBadge">Free Forever · Ad-hoc Signed</span>
               </div>
             </div>
-          </article>
 
-          <div class="dl-terminal-stack">
-            <div class="terminal-card">
+            <div class="terminal-card" style="margin-top: 14px;">
               <div class="terminal-bar">
-                <span class="terminal-title" data-i18n="dl.termTitle1">Terminal · Verify SHA-256 Checksum</span>
+                <span class="terminal-title">Terminal · Verify Low Power Checksum</span>
                 <button type="button" class="copy-cmd-btn" data-copy="shasum -a 256 ~/Downloads/CoolMac.dmg">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                   <span data-i18n="dl.copy">Copy</span>
                 </button>
               </div>
-              <pre class="terminal-body"><code><span class="cmd-comment" data-i18n="dl.termComment1"># Verify your downloaded installer</span>
+              <pre class="terminal-body"><code><span class="cmd-comment"># Verify Low Power edition installer</span>
 shasum -a 256 ~/Downloads/CoolMac.dmg
-<span class="cmd-hash">333676620b878c665222431690a532accc85bfa9f7f9b8735d24c97f981205c2</span></code></pre>
+<span class="cmd-hash cmd-hash-low">ae099fe812ae4545b13554000da227a451f0bc6843450a0a19393782bd82ac99</span></code></pre>
+            </div>
+          </article>
+
+          <!-- Card 2: High Power Boost Edition -->
+          <article class="dl-flagship-card dl-card-boost">
+            <div>
+              <span class="dl-edition-badge is-boost" data-i18n="dl.highPowerBadge">🚀 High Power · 1.0s Turbo Boost</span>
+              <div class="dl-app-row">
+                <img src="./assets/app-icon.png?v=4" alt="CoolMac Boost icon" width="64" height="64" style="box-shadow: 0 0 16px rgba(34, 211, 238, 0.4);">
+                <div class="dl-app-meta">
+                  <h3>CoolMac Boost</h3>
+                  <p data-i18n="dl.highPowerSub">v1.3.3 High Power · 1.0s Real-time Thermal Telemetry</p>
+                </div>
+              </div>
+
+              <ul class="dl-feature-checks">
+                <li><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke: var(--cyan-accent);"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.highPowerF1">1.0s ultra-fast background loop (0.5s active UI)</span></li>
+                <li><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke: var(--cyan-accent);"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.highPowerF2">Instant thermal spike reaction &amp; heat defense</span></li>
+                <li><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke: var(--cyan-accent);"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.highPowerF3">Continuous all-sensor thermal matrix tracking</span></li>
+                <li><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke: var(--cyan-accent);"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.highPowerF4">Turbo cooling preset &amp; sustained clock boost</span></li>
+                <li><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke: var(--cyan-accent);"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.highPowerF5">Ideal for heavy compilation, 3D rendering &amp; gaming</span></li>
+                <li><svg viewBox="0 0 24 24" aria-hidden="true" style="stroke: var(--cyan-accent);"><path d="m5 12 4.5 4.5L19 7"/></svg><span data-i18n="dl.highPowerF6">GitHub Open Source: marco-crypto-debug/boost</span></li>
+              </ul>
             </div>
 
-            <div class="terminal-card">
+            <div class="dl-cta-stack">
+              <a class="btn btn-primary btn-lg dl-btn-boost" href="./CoolMac-Boost.dmg" download="CoolMac-Boost.dmg">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+                <span data-i18n="dl.highPowerBtn">Download CoolMac Boost (DMG)</span>
+                <span class="btn-tag" style="background: rgba(255,255,255,0.2);">1.8 MB</span>
+              </a>
+              <div class="dl-meta-line">
+                <a href="https://github.com/marco-crypto-debug/boost" target="_blank" rel="noopener" style="color: var(--cyan-accent); display: inline-flex; align-items: center; gap: 4px;">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12Z"/></svg>
+                  <span>GitHub: marco-crypto-debug/boost</span>
+                </a>
+                <a href="./boost" style="color: var(--cyan-accent); font-weight: 500;">
+                  <span data-i18n="dl.viewBoostPage">Boost Showcase →</span>
+                </a>
+              </div>
+            </div>
+
+            <div class="terminal-card" style="margin-top: 14px;">
               <div class="terminal-bar">
-                <span class="terminal-title" data-i18n="dl.termTitle2">Terminal · CLI Telemetry &amp; Helper Setup</span>
-                <button type="button" class="copy-cmd-btn" data-copy="/Applications/CoolMac.app/Contents/MacOS/CoolMac --verify">
+                <span class="terminal-title">Terminal · Verify High Power Checksum</span>
+                <button type="button" class="copy-cmd-btn" data-copy="shasum -a 256 ~/Downloads/CoolMac-Boost.dmg">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                   <span data-i18n="dl.copy">Copy</span>
                 </button>
               </div>
-              <pre class="terminal-body"><code><span class="cmd-comment" data-i18n="dl.termComment2"># Inspect live SMC sensors &amp; power rails in Terminal</span>
-/Applications/CoolMac.app/Contents/MacOS/CoolMac --verify</code></pre>
+              <pre class="terminal-body"><code><span class="cmd-comment"># Verify High Power Boost edition installer</span>
+shasum -a 256 ~/Downloads/CoolMac-Boost.dmg
+<span class="cmd-hash cmd-hash-boost">2f6e7a6042facfb95ae91e81da2dbbc98f73210f4ec4e585817ac6c731543847</span></code></pre>
             </div>
-          </div>
+          </article>
+        </div>
+
+        <!-- Edition Comparison Table -->
+        <div class="edition-compare-wrap">
+          <table class="edition-compare-table">
+            <thead>
+              <tr>
+                <th data-i18n="cmp.spec">Specification / Feature</th>
+                <th data-i18n="cmp.eco">🍃 Low Power Edition (CoolMac)</th>
+                <th data-i18n="cmp.boost">🚀 High Power Edition (CoolMac Boost)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong data-i18n="cmp.r1Title">Background Polling Interval</strong><br><span data-i18n="cmp.r1Sub">Update frequency when popover and dashboard are closed</span></td>
+                <td><strong style="color: #4ade80;">5.0 seconds</strong> (adaptive eco mode)</td>
+                <td><strong style="color: var(--cyan-accent);">1.0 second</strong> (continuous real-time loop)</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="cmp.r2Title">Active UI Polling Interval</strong><br><span data-i18n="cmp.r2Sub">Update frequency when popover or dashboard window is visible</span></td>
+                <td>2.0 seconds</td>
+                <td>0.5 second (instantaneous 2 Hz refresh)</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="cmp.r3Title">Background Energy Consumption</strong><br><span data-i18n="cmp.r3Sub">Power draw impact on MacBook battery during background operation</span></td>
+                <td><strong style="color: #4ade80;">&lt; 0.02 W</strong> (near-zero, unnoticeable)</td>
+                <td>Active telemetry (~0.15 W, instantaneous heat response)</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="cmp.r4Title">Default Thermal Profile</strong><br><span data-i18n="cmp.r4Sub">Startup fan preset and temperature governing behavior</span></td>
+                <td>Auto (System) / Balanced (Quiet ramp)</td>
+                <td>Turbo Boost (Aggressive cooling, early ramp)</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="cmp.r5Title">Primary Target Audience</strong><br><span data-i18n="cmp.r5Sub">Optimized workflow and device operating conditions</span></td>
+                <td>Daily productivity, office, travel on battery, silent rooms</td>
+                <td>Gaming, Xcode compiling, 3D rendering, plugged-in power benches</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="cmp.r6Title">Direct Installer Download</strong><br><span data-i18n="cmp.r6Sub">Stand-alone ad-hoc signed macOS DMG bundle</span></td>
+                <td><a href="./CoolMac.dmg" download="CoolMac.dmg" class="btn btn-secondary btn-sm">Download CoolMac.dmg</a></td>
+                <td><a href="./CoolMac-Boost.dmg" download="CoolMac-Boost.dmg" class="btn btn-secondary btn-sm" style="border-color: var(--cyan-accent); color: var(--cyan-accent);">Download CoolMac-Boost.dmg</a></td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="cmp.r7Title">GitHub Repository</strong><br><span data-i18n="cmp.r7Sub">Public source code repository</span></td>
+                <td><a href="https://github.com/marco-crypto-debug/coolmac" target="_blank" rel="noopener">marco-crypto-debug/coolmac</a></td>
+                <td><a href="https://github.com/marco-crypto-debug/boost" target="_blank" rel="noopener" style="color: var(--cyan-accent);">marco-crypto-debug/boost</a></td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -1319,10 +1417,13 @@ shasum -a 256 ~/Downloads/CoolMac.dmg
         </div>
 
         <div class="footer-col">
-          <h3 data-i18n="footer.colContact">Contact</h3>
+          <h3 data-i18n="footer.colContact">Downloads &amp; Code</h3>
           <ul>
+            <li><a href="./CoolMac.dmg" download="CoolMac.dmg">🍃 Download Low Power DMG</a></li>
+            <li><a href="./CoolMac-Boost.dmg" download="CoolMac-Boost.dmg" style="color: var(--cyan-accent);">🚀 Download Boost DMG</a></li>
+            <li><a href="./boost">🚀 Boost Showcase Page</a></li>
+            <li><a href="https://github.com/marco-crypto-debug/boost" target="_blank" rel="noopener">GitHub: /boost</a></li>
             <li><a href="https://instagram.com/marco.tsk_smile" target="_blank" rel="noopener">Instagram (@marco.tsk_smile)</a></li>
-            <li><a href="./CoolMac.dmg" download="CoolMac.dmg" data-i18n="footer.directDmg">Direct DMG (v1.3.3)</a></li>
           </ul>
         </div>
       </div>

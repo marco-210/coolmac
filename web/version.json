@@ -1,8 +1,25 @@
 {
   "version": "1.3.3",
   "build": 12,
+  "publishedAt": "2026-11-18T00:50:17Z",
   "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
-  "sha256": "333676620b878c665222431690a532accc85bfa9f7f9b8735d24c97f981205c2",
-  "publishedAt": "2026-11-17T18:19:09Z",
-  "releaseNotes": "Fixed menu bar icon click responsiveness, added local mouse event monitoring for instant popover toggle and native right-click context menu, eliminated transient popover race condition and NSStatusBarWindow closure."
+  "sha256": "ae099fe812ae4545b13554000da227a451f0bc6843450a0a19393782bd82ac99",
+  "editions": {
+    "lowPower": {
+      "name": "CoolMac (Low Power)",
+      "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
+      "sha256": "ae099fe812ae4545b13554000da227a451f0bc6843450a0a19393782bd82ac99",
+      "pollingInterval": "5.0s",
+      "description": "Optimized for battery life and whisper-quiet operation with adaptive 5.0s background polling."
+    },
+    "highPower": {
+      "name": "CoolMac Boost (High Power)",
+      "downloadURL": "https://coolmac.pages.dev/CoolMac-Boost.dmg",
+      "sha256": "2f6e7a6042facfb95ae91e81da2dbbc98f73210f4ec4e585817ac6c731543847",
+      "pollingInterval": "1.0s",
+      "github": "https://github.com/marco-crypto-debug/boost",
+      "description": "Engineered for maximum sustained thermal cooling and real-time 1.0s SMC telemetry loop."
+    }
+  },
+  "releaseNotes": "CoolMac v1.3.3 (Build 12): Features separated Low Power Edition (5.0s eco polling) and High Power Boost Edition (1.0s real-time loop), with dedicated web showcase and public GitHub repository."
 }

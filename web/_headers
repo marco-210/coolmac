@@ -10,6 +10,11 @@
   Content-Disposition: attachment; filename="CoolMac.dmg"
   Cache-Control: public, max-age=3600
 
+/CoolMac-Boost.dmg
+  Content-Type: application/x-apple-diskimage
+  Content-Disposition: attachment; filename="CoolMac-Boost.dmg"
+  Cache-Control: public, max-age=3600
+
 /MacFanController.dmg
   Content-Type: application/x-apple-diskimage
   Content-Disposition: attachment; filename="CoolMac.dmg"

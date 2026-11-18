@@ -2878,6 +2878,13 @@ pre,
   align-items: stretch;
 }
 
+.dl-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: stretch;
+}
+
 .dl-flagship-card {
   min-width: 0;
   padding: 32px;
@@ -2888,6 +2895,88 @@ pre,
   flex-direction: column;
   justify-content: space-between;
   gap: 24px;
+  position: relative;
+}
+
+.dl-card-boost {
+  border-color: rgba(34, 211, 238, 0.4);
+  box-shadow: 0 0 35px -8px rgba(34, 211, 238, 0.18);
+}
+
+.dl-edition-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-bottom: 8px;
+}
+
+.dl-edition-badge.is-eco {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.dl-edition-badge.is-boost {
+  background: rgba(34, 211, 238, 0.15);
+  color: var(--cyan-accent);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+}
+
+.dl-btn-boost {
+  background: linear-gradient(135deg, #0956D6 0%, #0284c7 100%) !important;
+  border-color: var(--cyan-accent) !important;
+  box-shadow: 0 4px 18px rgba(2, 132, 199, 0.35) !important;
+}
+
+.dl-btn-boost:hover {
+  background: linear-gradient(135deg, #0d6efd 0%, #0ea5e9 100%) !important;
+}
+
+.edition-compare-wrap {
+  margin-top: 36px;
+  padding: 24px 28px;
+  border-radius: var(--radius-card);
+  background: var(--bg-anodized);
+  border: 1px solid var(--seam-dark);
+  overflow-x: auto;
+}
+
+.edition-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.edition-compare-table th,
+.edition-compare-table td {
+  padding: 12px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--seam-dark);
+}
+
+.edition-compare-table th {
+  color: var(--ink-on-dark-muted);
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.edition-compare-table td {
+  color: var(--ink-on-dark-secondary);
+}
+
+.edition-compare-table tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.edition-compare-table tr:last-child td {
+  border-bottom: none;
 }
 
 .dl-app-row {
@@ -3633,6 +3722,7 @@ pre,
   .sim-cooling-grid,
   .trio-studio-grid,
   .download-layout,
+  .dl-dual-grid,
   .arch-compare,
   .faq-layout {
     grid-template-columns: minmax(0, 1fr);

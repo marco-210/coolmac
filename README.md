@@ -1,14 +1,34 @@
 # CoolMac (macOS 14.0+ Sonoma & Sequoia)
 
 [![Release](https://img.shields.io/badge/release-v1.3.3-blue.svg)](https://coolmac.pages.dev)
-[![Download DMG](https://img.shields.io/badge/download-CoolMac.dmg-success.svg)](https://coolmac.pages.dev/CoolMac.dmg)
+[![Download Low Power](https://img.shields.io/badge/download-CoolMac.dmg_(Low_Power)-success.svg)](https://coolmac.pages.dev/CoolMac.dmg)
+[![Download Boost](https://img.shields.io/badge/download-CoolMac--Boost.dmg_(High_Power)-cyan.svg)](https://coolmac.pages.dev/CoolMac-Boost.dmg)
+[![GitHub Boost](https://img.shields.io/badge/repo-marco--crypto--debug%2Fboost-purple.svg)](https://github.com/marco-crypto-debug/boost)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-orange.svg)](https://swift.org)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](https://apple.com/macos)
 
-A production-grade, Apple HIG-compliant macOS Fan Controller & Battery Power Telemetry application built with Swift 6 and SwiftUI.
+A production-grade, Apple HIG-compliant macOS Fan Controller & Battery Power Telemetry application built with Swift 6 and SwiftUI. Available in two distinct editions tailored for battery life or maximum cooling performance.
 
 🌐 **Website**: [coolmac.pages.dev](https://coolmac.pages.dev)  
-📦 **Direct Download**: [CoolMac.dmg](https://coolmac.pages.dev/CoolMac.dmg)
+🚀 **Boost Showcase**: [coolmac.pages.dev/boost](https://coolmac.pages.dev/boost)  
+📦 **Low Power Edition DMG**: [CoolMac.dmg](https://coolmac.pages.dev/CoolMac.dmg)  
+⚡ **High Power Boost Edition DMG**: [CoolMac-Boost.dmg](https://coolmac.pages.dev/CoolMac-Boost.dmg)  
+🐙 **Boost GitHub Repository**: [github.com/marco-crypto-debug/boost](https://github.com/marco-crypto-debug/boost)
+
+---
+
+## ⚡ Available Editions
+
+| Feature / Metric | 🍃 Low Power Edition (`CoolMac`) | 🚀 High Power Edition (`CoolMac Boost`) |
+| :--- | :--- | :--- |
+| **Background Polling Rate** | **5.0 seconds** (adaptive closed-UI eco loop) | **1.0 second** (continuous real-time loop) |
+| **Active UI Polling Rate** | 2.0 seconds | **0.5 second** (instantaneous 2 Hz refresh) |
+| **Background Energy Draw** | **< 0.02 W** (near-zero, battery friendly) | Active telemetry (~0.15 W, zero thermal latency) |
+| **Default Startup Preset** | Auto (System) / Balanced | Turbo Boost (Aggressive early ramp) |
+| **Thermal Spike Reaction** | Standard polling | Immediate (< 1000ms suppression) |
+| **Best For** | MacBook battery daily travel, meetings, silent rooms | Heavy compilation, Xcode, 3D rendering, gaming |
+| **DMG Installer** | [CoolMac.dmg](https://coolmac.pages.dev/CoolMac.dmg) | [CoolMac-Boost.dmg](https://coolmac.pages.dev/CoolMac-Boost.dmg) |
+| **Source Code** | [marco-crypto-debug/coolmac](https://github.com/marco-crypto-debug/coolmac) | [marco-crypto-debug/boost](https://github.com/marco-crypto-debug/boost) |
 
 ---
 

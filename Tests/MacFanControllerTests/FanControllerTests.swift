@@ -976,22 +976,24 @@ final class FanControllerTests: XCTestCase {
         let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
         defer { vm.stopTelemetry() }
 
-        // 1. When UI is closed, desired polling interval MUST be 5.0s
+        // 1. When UI is closed, desired polling interval matches edition (5.0s for standard low-power, 1.0s for boost)
         vm.setPopoverVisible(false)
         vm.setDashboardVisible(false)
         XCTAssertFalse(vm.isAnyUIVisible)
-        XCTAssertEqual(vm.desiredPollInterval, 5.0, accuracy: 0.001)
+        let expectedClosedInterval: TimeInterval = FanViewModel.isBoostEdition ? 1.0 : 5.0
+        XCTAssertEqual(vm.desiredPollInterval, expectedClosedInterval, accuracy: 0.001)
 
-        // 2. When Popover is visible, polling interval MUST be 2.0s
+        // 2. When Popover is visible, polling interval matches edition (2.0s for standard, 0.5s for boost)
         vm.setPopoverVisible(true)
         XCTAssertTrue(vm.isAnyUIVisible)
-        XCTAssertEqual(vm.desiredPollInterval, 2.0, accuracy: 0.001)
+        let expectedOpenInterval: TimeInterval = FanViewModel.isBoostEdition ? 0.5 : 2.0
+        XCTAssertEqual(vm.desiredPollInterval, expectedOpenInterval, accuracy: 0.001)
         vm.setPopoverVisible(false)
 
-        // 3. When Dashboard is visible, polling interval MUST be 2.0s
+        // 3. When Dashboard is visible, polling interval matches edition (2.0s for standard, 0.5s for boost)
         vm.setDashboardVisible(true)
         XCTAssertTrue(vm.isAnyUIVisible)
-        XCTAssertEqual(vm.desiredPollInterval, 2.0, accuracy: 0.001)
+        XCTAssertEqual(vm.desiredPollInterval, expectedOpenInterval, accuracy: 0.001)
         vm.setDashboardVisible(false)
 
         // 4. Test Display Sleep suspension
@@ -1180,7 +1182,57 @@ final class FanControllerTests: XCTestCase {
         XCTAssertTrue(statusController.isPopoverShown)
         button.performClick(nil)
         XCTAssertFalse(statusController.isPopoverShown)
+    }
 
+    @MainActor
+    func testStatusBarItemMouseEventToggleAndTransientDismissal() throws {
+        let suiteName = "com.coolmac.tests.statusbar.mouse.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
 
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+
+        let statusController = StatusBarController(viewModel: vm) { _ in }
+        defer { statusController.invalidate() }
+
+        guard let button = statusController.statusItemButton else {
+            XCTFail("Status button must exist")
+            return
+        }
+
+        func postClickOnStatusButton() {
+            button.performClick(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        // Test 1: Popover is initially closed. Click 1 opens and stays open.
+        XCTAssertFalse(statusController.isPopoverShown)
+        postClickOnStatusButton()
+        XCTAssertTrue(statusController.isPopoverShown, "Click 1 on closed status item must open the popover")
+        XCTAssertTrue(vm.isPopoverVisible)
+
+        // Test 2: Popover is open. Click 2 on status item closes it stably (does not bounce back open).
+        postClickOnStatusButton()
+        XCTAssertFalse(statusController.isPopoverShown, "Click 2 on open status item must cleanly close the popover")
+        XCTAssertFalse(vm.isPopoverVisible)
+
+        // Test 3: Click 3 on closed status item reopens the popover.
+        postClickOnStatusButton()
+        XCTAssertTrue(statusController.isPopoverShown, "Click 3 on closed status item must reopen the popover")
+        XCTAssertTrue(vm.isPopoverVisible)
+
+        // Test 4: Transient dismissal by clicking outside
+        statusController.closePopover()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertFalse(statusController.isPopoverShown, "Clicking outside must dismiss transient popover")
+        XCTAssertFalse(vm.isPopoverVisible)
+
+        // Test 5: Clicking status item after outside dismissal opens it cleanly
+        postClickOnStatusButton()
+        XCTAssertTrue(statusController.isPopoverShown, "Clicking status item after outside dismissal must open cleanly")
+        XCTAssertTrue(vm.isPopoverVisible)
     }
 }

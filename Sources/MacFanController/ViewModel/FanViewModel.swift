@@ -41,6 +41,12 @@ public enum DashboardSection: String, CaseIterable, Identifiable, Sendable {
 public final class FanViewModel: @unchecked Sendable {
     public static let shared = FanViewModel()
 
+    #if COOLMAC_BOOST
+    public static let isBoostEdition = true
+    #else
+    public static let isBoostEdition = false
+    #endif
+
     public var selectedDashboardSection: DashboardSection = .cooling {
         didSet {
             if selectedDashboardSection != oldValue && isDashboardVisible {
@@ -262,7 +268,15 @@ public final class FanViewModel: @unchecked Sendable {
         presetManager.loadPresets()
         UserDefaults.standard.removeObject(forKey: "com.coolmac.batteryChargeSettings.v1")
         self.customPresets = presetManager.customPresets
+        #if COOLMAC_BOOST
+        if presetManager.activeSelection == .builtin(.auto) {
+            self.activeSelection = .builtin(.turbo)
+        } else {
+            self.activeSelection = presetManager.activeSelection
+        }
+        #else
         self.activeSelection = presetManager.activeSelection
+        #endif
         self.menuBarSettings = presetManager.menuBarSettings
         self.powerAutomation = presetManager.powerAutomation
         for (fanId, savedRPM) in presetManager.savedManualRPM where savedRPM.isFinite {
@@ -532,10 +546,16 @@ public final class FanViewModel: @unchecked Sendable {
     }
 
     private var needsAllThermalSensors: Bool {
-        (isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive
+        if FanViewModel.isBoostEdition {
+            return true
+        }
+        return (isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive
     }
 
     internal var desiredPollInterval: TimeInterval {
+        if FanViewModel.isBoostEdition {
+            return isAnyUIVisible ? 0.5 : 1.0
+        }
         if isAnyUIVisible {
             return 2.0
         }
