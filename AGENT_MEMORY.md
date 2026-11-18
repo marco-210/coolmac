@@ -1,7 +1,7 @@
 # 🧠 Project Agent Memory: coolmac
 
 > **專案名稱 Project**: `coolmac`
-> **最後更新時間 Last Updated**: `2026-11-18 02:22:00 +0800`
+> **最後更新時間 Last Updated**: `2026-11-18 08:56:00 +0800`
 > **適用 Agents**: OpenCode, Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, OmO
 
 ---
@@ -19,12 +19,30 @@
 >    - 不要記瑣碎對話，只存長期有用知識。
 > 4. **自動同步至 GitHub 與網站 (Auto-Sync to GitHub & Website)**：
 >    - 每次修改完程式碼並重新打包時，必須執行 `./pack.sh`。
->    - `pack.sh` 會自動完成 Swift Release 建置與本地簽署、打包 `CoolMac.dmg`、同步 `web/`、部署至 Cloudflare Pages (`https://coolmac.pages.dev`)、自動 commit & push 至公開 GitHub 倉庫 (`https://github.com/marco-crypto-debug/coolmac`)，並建立或更新 GitHub Release 附件。
+>    - `pack.sh` 會自動完成 Swift Release 建置與本地簽署、打包 `CoolMac.dmg` 與 `CoolMac-Boost.dmg`、同步 `web/`、部署至 Cloudflare Pages (`https://coolmac.pages.dev`)、自動 commit & push 至公開 GitHub 倉庫 (`coolmac` 與 `boost`)，並建立或更新 GitHub Release 附件。
 
 ---
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-18T08:56:00+08:00] @Antigravity
+- **Summary**: Separated CoolMac into distinct Low Power Edition (`CoolMac.dmg`) and High Power Boost Edition (`CoolMac-Boost.dmg`), built dedicated `/boost` landing page and dual-edition download layout on the web, published the open-source repository `marco-crypto-debug/boost` as public on GitHub, uploaded release `v1.3.3` with DMGs to both repositories, and deployed live to Cloudflare Pages (`https://coolmac.pages.dev`).
+- **Architecture & Key Decisions**:
+  1. **Dual-Edition Thermal Architecture (`FanViewModel.swift`, `StatusBarController.swift`, `DashboardView.swift`, `Info-Boost.plist`)**:
+     - *Low Power Edition (`CoolMac`)*: Optimized for long MacBook battery life. 5.0s adaptive background telemetry polling (<0.02 W background draw), screen sleep telemetry suspension, and quiet default curves.
+     - *High Power Edition (`CoolMac Boost`)*: Built with `-DCOOLMAC_BOOST` compiler flag. 1.0s continuous real-time loop (0.5s active UI) for instantaneous heat suppression, continuous all-sensor tracking, Turbo Boost preset by default for maximum sustained clock frequencies during heavy compilation, 3D rendering, and gaming.
+  2. **Automated Dual-Packaging & Deployment Pipeline (`pack.sh`)**:
+     - Builds release binaries for both Low Power and High Power Boost targets.
+     - Codesigns and packages both `CoolMac.dmg` and `CoolMac-Boost.dmg`.
+     - Automatically calculates SHA-256 checksums, injects them into `web/index.html` and `web/boost/index.html`, and generates multi-edition `web/version.json`.
+     - Deploys live to Cloudflare Pages (`coolmac.pages.dev`).
+     - Commits and pushes to `origin main` on `marco-crypto-debug/coolmac` and `boost main` on `marco-crypto-debug/boost`.
+     - Uploads `CoolMac.dmg` and `CoolMac-Boost.dmg` to GitHub release `v1.3.3` on both repositories.
+  3. **Web Dual-Edition Showcase & Dedicated `/boost` Route (`web/index.html`, `web/boost/index.html`, `web/styles.css`, `web/app.js`, `web/_headers`)**:
+     - *Landing Page (`web/index.html`)*: Side-by-side flagship cards with separate download CTAs for Low Power (`CoolMac.dmg`) and High Power (`CoolMac-Boost.dmg`), verified SHA-256 terminal blocks, and an exhaustive feature comparison table.
+     - *Dedicated Route (`web/boost/index.html`)*: Hosted at `https://coolmac.pages.dev/boost` showcasing the Boost edition architecture, direct DMG download, and repository links.
+     - *Public GitHub Repository*: Created and published `https://github.com/marco-crypto-debug/boost` with public visibility and `v1.3.3` release asset attached.
+- **Files Touched**: `Sources/MacFanController/ViewModel/FanViewModel.swift`, `Sources/MacFanController/Views/StatusBarController.swift`, `Sources/MacFanController/Views/DashboardView.swift`, `Resources/Info-Boost.plist`, `Tests/MacFanControllerTests/FanControllerTests.swift`, `pack.sh`, `README.md`, `web/index.html`, `web/boost/index.html`, `web/styles.css`, `web/app.js`, `web/_headers`, `web/version.json`, `AGENT_MEMORY.md`.
 ### 🔹 [2026-11-18T02:18:00+08:00] @Antigravity
 - **Summary**: Thorough code review and hardening of the menu bar status icon click fix. Resolved three critical bugs in the prior attempt: (1) physical right-click failure due to `NSButton` not dispatching actions on secondary clicks, (2) transient popover race condition and debounce lockout that dropped rapid re-clicks, and (3) popover closing animation race where `isShown` remained true during fade-out, causing subsequent clicks to close instead of open. Verified with all 32 unit tests passing and repacked with `./pack.sh`.
 - **Root Causes & Deep Fixes**:
