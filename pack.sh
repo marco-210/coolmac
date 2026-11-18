@@ -145,6 +145,7 @@ if [ "${SKIP_GITHUB_SYNC:-0}" != "1" ]; then
       git config user.email "181680905+marco-crypto-debug@users.noreply.github.com"
     fi
 
+    git rm -r --cached "CoolMac Boost.app" 2>/dev/null || true
     git add -A
 
     if ! git diff --cached --quiet; then
