@@ -155,13 +155,11 @@ if [ "${SKIP_GITHUB_SYNC:-0}" != "1" ]; then
       echo "ℹ️ Working tree clean; no code changes to commit."
     fi
 
-    git push origin main
-    echo "✅ Pushed to GitHub origin main (coolmac)."
+    git push origin main 2>/dev/null && echo "✅ Pushed to GitHub origin main (coolmac)." || echo "⚠️ Warning: git push origin failed (offline or remote access denied); continuing."
 
     echo "=== Syncing to Boost GitHub Remote ==="
     git remote add boost https://github.com/marco-crypto-debug/boost.git 2>/dev/null || git remote set-url boost https://github.com/marco-crypto-debug/boost.git
-    git push boost main
-    echo "✅ Pushed to GitHub boost remote."
+    git push boost main 2>/dev/null && echo "✅ Pushed to GitHub boost remote." || echo "⚠️ Warning: git push boost failed (offline or remote access denied); continuing."
   fi
 
   if command -v gh >/dev/null 2>&1; then
@@ -171,30 +169,26 @@ if [ "${SKIP_GITHUB_SYNC:-0}" != "1" ]; then
     TAG="v${VERSION}"
     if gh release view "$TAG" --repo marco-crypto-debug/coolmac >/dev/null 2>&1; then
       echo "Updating release assets on coolmac for $TAG..."
-      gh release upload "$TAG" CoolMac.dmg CoolMac-Boost.dmg --repo marco-crypto-debug/coolmac --clobber
-      echo "✅ Updated coolmac release assets for $TAG."
+      gh release upload "$TAG" CoolMac.dmg CoolMac-Boost.dmg --repo marco-crypto-debug/coolmac --clobber 2>/dev/null && echo "✅ Updated coolmac release assets for $TAG." || echo "⚠️ Note: gh release upload skipped (remote error)."
     else
       echo "Creating new release $TAG on coolmac..."
       gh release create "$TAG" CoolMac.dmg CoolMac-Boost.dmg \
         --repo marco-crypto-debug/coolmac \
         --title "CoolMac v${VERSION} (Build ${BUILD})" \
-        --notes "CoolMac v${VERSION} (Build ${BUILD}) production release: includes Low Power Edition (CoolMac.dmg) and High Power Boost Edition (CoolMac-Boost.dmg)."
-      echo "✅ Created coolmac release $TAG."
+        --notes "CoolMac v${VERSION} (Build ${BUILD}) production release: includes Low Power Edition (CoolMac.dmg) and High Power Boost Edition (CoolMac-Boost.dmg)." 2>/dev/null && echo "✅ Created coolmac release $TAG." || echo "⚠️ Note: gh release create skipped (remote error)."
     fi
 
     # 2. boost repo
     gh repo edit marco-crypto-debug/boost --visibility public 2>/dev/null || true
     if gh release view "$TAG" --repo marco-crypto-debug/boost >/dev/null 2>&1; then
       echo "Updating release asset on marco-crypto-debug/boost for $TAG..."
-      gh release upload "$TAG" CoolMac-Boost.dmg --repo marco-crypto-debug/boost --clobber
-      echo "✅ Updated boost release asset for $TAG."
+      gh release upload "$TAG" CoolMac-Boost.dmg --repo marco-crypto-debug/boost --clobber 2>/dev/null && echo "✅ Updated boost release asset for $TAG." || echo "⚠️ Note: gh release upload skipped (remote error)."
     else
       echo "Creating new release $TAG on marco-crypto-debug/boost..."
       gh release create "$TAG" CoolMac-Boost.dmg \
         --repo marco-crypto-debug/boost \
         --title "CoolMac Boost v${VERSION} (Build ${BUILD})" \
-        --notes "CoolMac Boost (High Power Edition) production release featuring 1.0s real-time telemetry loop, instant thermal spike cooling, and unlocked fan performance."
-      echo "✅ Created boost release $TAG."
+        --notes "CoolMac Boost (High Power Edition) production release featuring 1.0s real-time telemetry loop, instant thermal spike cooling, and unlocked fan performance." 2>/dev/null && echo "✅ Created boost release $TAG." || echo "⚠️ Note: gh release create skipped (remote error)."
     fi
   fi
 fi
