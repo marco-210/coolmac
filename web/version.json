@@ -1,21 +1,21 @@
 {
   "version": "1.3.3",
   "build": 12,
-  "publishedAt": "2026-11-18T01:15:03Z",
+  "publishedAt": "2026-11-18T01:17:24Z",
   "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
-  "sha256": "4d793bd9fa95206c90f1db87d0571cdf3bb59e9829faf870f3085229f881568d",
+  "sha256": "dfcd9534f63b9c89c323f01691079f5e4bd884e32303789ede3037d5554696da",
   "editions": {
     "lowPower": {
       "name": "CoolMac (Low Power)",
       "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
-      "sha256": "4d793bd9fa95206c90f1db87d0571cdf3bb59e9829faf870f3085229f881568d",
+      "sha256": "dfcd9534f63b9c89c323f01691079f5e4bd884e32303789ede3037d5554696da",
       "pollingInterval": "5.0s",
       "description": "Optimized for battery life and whisper-quiet operation with adaptive 5.0s background polling."
     },
     "highPower": {
       "name": "CoolMac Boost (High Power)",
       "downloadURL": "https://coolmac.pages.dev/CoolMac-Boost.dmg",
-      "sha256": "832cf351761fce40e6569b5fb85a8c038c1e7083d79cdd34a4f32032249000bd",
+      "sha256": "9dfdcda9e8c97824f68dd13e86d8b2a00f9d9c89bfe062311bdc5fab5679b446",
       "pollingInterval": "1.0s",
       "github": "https://github.com/marco-crypto-debug/boost",
       "description": "Engineered for maximum sustained thermal cooling and real-time 1.0s SMC telemetry loop."
