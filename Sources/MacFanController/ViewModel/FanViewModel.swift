@@ -105,6 +105,8 @@ public final class FanViewModel: @unchecked Sendable {
     private var inFlightFanWrites: Set<Int> = []
     private var pendingFanWrites: [Int: (rpm: Float, mode: FanMode, minRPM: Float)] = [:]
     private var sudoFallbackConfirmedUnavailable: Bool = false
+    private var lastThrottledHardwareWriteTime: Date = .distantPast
+    private var throttledHardwareWriteWorkItem: DispatchWorkItem?
 
     private let smc = SMCService.shared
     private let sim = FanSimulationService.shared
@@ -971,14 +973,46 @@ public final class FanViewModel: @unchecked Sendable {
         }
 
         if persist {
+            throttledHardwareWriteWorkItem?.cancel()
+            throttledHardwareWriteWorkItem = nil
             presetManager.saveManualRPM(manualRPM)
             selectPreset(.manualFixed)
+        } else {
+            if activeSelection != .manualFixed {
+                activeSelection = .manualFixed
+            }
+            scheduleThrottledHardwareUpdate()
         }
     }
 
     public func persistManualRPM() {
+        throttledHardwareWriteWorkItem?.cancel()
+        throttledHardwareWriteWorkItem = nil
         presetManager.saveManualRPM(manualRPM)
         selectPreset(.manualFixed)
+    }
+
+    private func scheduleThrottledHardwareUpdate() {
+        let throttleInterval: TimeInterval = 0.20 // 200ms throttle interval
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastThrottledHardwareWriteTime)
+
+        if elapsed >= throttleInterval {
+            lastThrottledHardwareWriteTime = now
+            throttledHardwareWriteWorkItem?.cancel()
+            throttledHardwareWriteWorkItem = nil
+            evaluatePresetRules(userInitiated: true)
+        } else if throttledHardwareWriteWorkItem == nil {
+            let delay = throttleInterval - elapsed
+            let item = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                self.lastThrottledHardwareWriteTime = Date()
+                self.throttledHardwareWriteWorkItem = nil
+                self.evaluatePresetRules(userInitiated: true)
+            }
+            throttledHardwareWriteWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        }
     }
 
     public func saveCustomPreset(_ preset: CustomCurvePreset) {
@@ -1018,7 +1052,8 @@ public final class FanViewModel: @unchecked Sendable {
             let evaluation = presetManager.evaluateTargetRPM(
                 for: fan,
                 snapshot: snapshot,
-                fixedManualTarget: fixedTarget
+                fixedManualTarget: fixedTarget,
+                selection: activeSelection
             )
             let clampedTarget: Float
             if evaluation.mode == .manual && evaluation.targetRPM <= 1.0 {

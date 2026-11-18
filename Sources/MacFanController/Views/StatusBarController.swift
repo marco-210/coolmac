@@ -517,7 +517,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             return
         }
 
-        let now = ProcessInfo.processInfo.systemUptime
         let wasClosedByThisClick = isClosingFromStatusItemClick
         isClosingFromStatusItemClick = false
         lastCloseFromStatusButtonClickUptime = 0

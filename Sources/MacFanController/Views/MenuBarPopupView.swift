@@ -473,16 +473,14 @@ public struct MenuBarPopupView: View {
                 )
 
                 HStack {
-                    Text("0")
+                    Text("Off")
                         .foregroundStyle(isFanOff ? .orange : .secondary)
                     Spacer()
-                    Text("\(Int(detentBound).formatted())")
-                    Spacer()
-                    Text("\(Int(maxBound).formatted())")
+                    Text("Max (\(Int(maxBound).formatted()) RPM)")
+                        .foregroundStyle(.secondary)
                 }
                 .font(.system(size: 10, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
                 .padding(.horizontal, 2)
             }
         }

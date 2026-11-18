@@ -488,17 +488,15 @@ public struct DashboardView: View {
                             .foregroundStyle(isTargetOff ? .orange : .secondary)
                     }
 
-                    HStack(spacing: 0) {
-                        Text("0 (Off)")
+                    HStack {
+                        Text("Off")
                             .foregroundStyle(isTargetOff ? .orange : .secondary)
-                        Spacer().frame(width: 18)
-                        Text("\(Int(detentBound).formatted()) RPM")
-                        Spacer(minLength: 8)
-                        Text("Max \(Int(fan.maxRPM).formatted())")
+                        Spacer()
+                        Text("Max \(Int(fan.maxRPM).formatted()) RPM")
+                            .foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 10, design: .rounded))
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
                 }
             }
 
@@ -507,14 +505,19 @@ public struct DashboardView: View {
                     value: Binding<Double>(
                         get: { viewModel.sliderRPM(for: fan) },
                         set: { val in
-                            viewModel.setManualRPM(fanIndex: fan.id, rpm: Float(val))
+                            viewModel.setManualRPM(fanIndex: fan.id, rpm: Float(val), persist: false)
                         }
                     ),
                     in: 0.0...maxBound,
                     detentValue: detentBound,
                     leadingSymbol: "fanblades.fill",
                     tint: .teal,
-                    animateExternalChanges: viewModel.activeSelection != .manualFixed
+                    animateExternalChanges: viewModel.activeSelection != .manualFixed,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            viewModel.persistManualRPM()
+                        }
+                    }
                 )
 
                 Button {
