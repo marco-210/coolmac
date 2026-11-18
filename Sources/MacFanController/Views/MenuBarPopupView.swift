@@ -40,11 +40,14 @@ public struct MenuBarPopupView: View {
     }
 
     private var appVersionText: String {
-        if Bundle.main.bundleIdentifier == "com.coolmac.MacFanController",
+        let isRecognized = Bundle.main.bundleIdentifier == "com.coolmac.MacFanController" ||
+                           Bundle.main.bundleIdentifier == "com.coolmac.MacFanController.boost"
+        let prefix = FanViewModel.isBoostEdition ? "Boost v" : "v"
+        if isRecognized,
            let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-            return "v\(short)"
+            return "\(prefix)\(short)"
         }
-        return "v1.3.3"
+        return "\(prefix)1.3.3"
     }
 
     private var updater: AutoUpdateService {
@@ -699,7 +702,7 @@ public struct MenuBarPopupView: View {
                 Button(role: .destructive) {
                     NSApplication.shared.terminate(nil)
                 } label: {
-                    Label("Quit CoolMac", systemImage: "power")
+                    Label(FanViewModel.isBoostEdition ? "Quit CoolMac Boost" : "Quit CoolMac", systemImage: "power")
                 }
             } label: {
                 PanelActionGlyph(systemName: "ellipsis.circle", size: 14, isHovered: isMenuHovered)
@@ -1013,7 +1016,8 @@ public struct MenuBarPopupView: View {
                 .foregroundStyle(.blue)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("CoolMac v\(manifest.version) Available")
+                let titleApp = FanViewModel.isBoostEdition ? "CoolMac Boost" : "CoolMac"
+                Text("\(titleApp) v\(manifest.version) Available")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(updater.statusSummaryText)

@@ -3,6 +3,31 @@ import CryptoKit
 import Foundation
 import Observation
 
+public struct EditionManifest: Codable, Equatable, Sendable {
+    public let name: String?
+    public let downloadURL: String
+    public let sha256: String
+    public let pollingInterval: String?
+    public let github: String?
+    public let description: String?
+
+    public init(
+        name: String? = nil,
+        downloadURL: String,
+        sha256: String,
+        pollingInterval: String? = nil,
+        github: String? = nil,
+        description: String? = nil
+    ) {
+        self.name = name
+        self.downloadURL = downloadURL
+        self.sha256 = sha256
+        self.pollingInterval = pollingInterval
+        self.github = github
+        self.description = description
+    }
+}
+
 public struct AppUpdateManifest: Codable, Equatable, Sendable {
     public let version: String
     public let build: Int
@@ -10,6 +35,7 @@ public struct AppUpdateManifest: Codable, Equatable, Sendable {
     public let sha256: String
     public let publishedAt: String?
     public let releaseNotes: String?
+    public let editions: [String: EditionManifest]?
 
     public init(
         version: String,
@@ -17,7 +43,8 @@ public struct AppUpdateManifest: Codable, Equatable, Sendable {
         downloadURL: String,
         sha256: String,
         publishedAt: String? = nil,
-        releaseNotes: String? = nil
+        releaseNotes: String? = nil,
+        editions: [String: EditionManifest]? = nil
     ) {
         self.version = version
         self.build = build
@@ -25,6 +52,23 @@ public struct AppUpdateManifest: Codable, Equatable, Sendable {
         self.sha256 = sha256
         self.publishedAt = publishedAt
         self.releaseNotes = releaseNotes
+        self.editions = editions
+    }
+
+    public func manifestForCurrentEdition() -> AppUpdateManifest {
+        let editionKey = FanViewModel.isBoostEdition ? "highPower" : "lowPower"
+        if let edition = editions?[editionKey] {
+            return AppUpdateManifest(
+                version: self.version,
+                build: self.build,
+                downloadURL: edition.downloadURL,
+                sha256: edition.sha256,
+                publishedAt: self.publishedAt,
+                releaseNotes: self.releaseNotes,
+                editions: self.editions
+            )
+        }
+        return self
     }
 }
 
@@ -117,7 +161,9 @@ public final class AutoUpdateService {
     }
 
     public var currentVersionString: String {
-        if Bundle.main.bundleIdentifier == "com.coolmac.MacFanController",
+        let isRecognized = Bundle.main.bundleIdentifier == "com.coolmac.MacFanController" ||
+                           Bundle.main.bundleIdentifier == "com.coolmac.MacFanController.boost"
+        if isRecognized,
            let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
            !short.isEmpty {
             return short
@@ -126,7 +172,9 @@ public final class AutoUpdateService {
     }
 
     public var currentBuildNumber: Int {
-        if Bundle.main.bundleIdentifier == "com.coolmac.MacFanController",
+        let isRecognized = Bundle.main.bundleIdentifier == "com.coolmac.MacFanController" ||
+                           Bundle.main.bundleIdentifier == "com.coolmac.MacFanController.boost"
+        if isRecognized,
            let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
            let num = Int(raw) {
             return num
@@ -277,7 +325,8 @@ public final class AutoUpdateService {
                     ])
                 }
 
-                let manifest = try JSONDecoder().decode(AppUpdateManifest.self, from: data)
+                let rawManifest = try JSONDecoder().decode(AppUpdateManifest.self, from: data)
+                let manifest = rawManifest.manifestForCurrentEdition()
                 let now = Date()
                 self.lastCheckDate = now
 
@@ -450,7 +499,8 @@ public final class AutoUpdateService {
         }
 
         let mountedVolumeURL = URL(fileURLWithPath: mountPoint, isDirectory: true)
-        let candidateNames = ["CoolMac.app", "MacFanController.app", "Mac Fan Controller.app"]
+        let expectedApp = FanViewModel.isBoostEdition ? "CoolMac Boost.app" : "CoolMac.app"
+        let candidateNames = [expectedApp, "CoolMac Boost.app", "CoolMac.app", "MacFanController.app", "Mac Fan Controller.app"]
         let subAppURL = candidateNames
             .map { mountedVolumeURL.appendingPathComponent($0, isDirectory: true) }
             .first { FileManager.default.fileExists(atPath: $0.path) }
@@ -459,20 +509,21 @@ public final class AutoUpdateService {
 
         guard let mountedAppURL else {
             throw NSError(domain: "AutoUpdate", code: 7, userInfo: [
-                NSLocalizedDescriptionKey: "CoolMac.app was not found inside the downloaded DMG."
+                NSLocalizedDescriptionKey: "\(expectedApp) was not found inside the downloaded DMG."
             ])
         }
 
         let infoPlistURL = mountedAppURL.appendingPathComponent("Contents/Info.plist")
+        let allowedBundleIDs = ["com.coolmac.MacFanController", "com.coolmac.MacFanController.boost"]
         guard let infoDict = NSDictionary(contentsOf: infoPlistURL) as? [String: Any],
               let bundleID = infoDict["CFBundleIdentifier"] as? String,
-              bundleID == "com.coolmac.MacFanController" else {
+              allowedBundleIDs.contains(bundleID) else {
             throw NSError(domain: "AutoUpdate", code: 8, userInfo: [
-                NSLocalizedDescriptionKey: "Downloaded application bundle identifier did not match com.coolmac.MacFanController."
+                NSLocalizedDescriptionKey: "Downloaded application bundle identifier did not match CoolMac bundle identifiers."
             ])
         }
 
-        let stagedAppURL = workDir.appendingPathComponent("CoolMac.app", isDirectory: true)
+        let stagedAppURL = workDir.appendingPathComponent(expectedApp, isDirectory: true)
         if FileManager.default.fileExists(atPath: stagedAppURL.path) {
             try FileManager.default.removeItem(at: stagedAppURL)
         }
@@ -490,18 +541,19 @@ public final class AutoUpdateService {
 
     private func launchDetachedInstallerAndTerminate(stagedAppURL: URL, workDir: URL) throws {
         let currentBundleURL = Bundle.main.bundleURL
+        let targetAppName = FanViewModel.isBoostEdition ? "CoolMac Boost.app" : "CoolMac.app"
         let targetAppURL: URL
         let legacyBundleToRemove: String?
         if currentBundleURL.pathExtension == "app" {
-            if currentBundleURL.lastPathComponent != "CoolMac.app" {
-                targetAppURL = currentBundleURL.deletingLastPathComponent().appendingPathComponent("CoolMac.app", isDirectory: true)
+            if currentBundleURL.lastPathComponent != targetAppName {
+                targetAppURL = currentBundleURL.deletingLastPathComponent().appendingPathComponent(targetAppName, isDirectory: true)
                 legacyBundleToRemove = currentBundleURL.path
             } else {
                 targetAppURL = currentBundleURL
                 legacyBundleToRemove = nil
             }
         } else {
-            targetAppURL = URL(fileURLWithPath: "/Applications/CoolMac.app", isDirectory: true)
+            targetAppURL = URL(fileURLWithPath: "/Applications/\(targetAppName)", isDirectory: true)
             legacyBundleToRemove = "/Applications/MacFanController.app"
         }
 

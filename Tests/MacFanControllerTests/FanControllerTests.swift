@@ -778,17 +778,39 @@ final class FanControllerTests: XCTestCase {
 
         let json = """
         {
-          "version": "1.2.3",
-          "build": 7,
-          "downloadURL": "https://coolmac.pages.dev/MacFanController.dmg",
-          "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-          "publishedAt": "2026-11-14T06:00:00Z",
-          "releaseNotes": "Added automatic update support."
+          "version": "1.3.3",
+          "build": 12,
+          "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
+          "sha256": "f22bcd24632e2b128bbe5b97f1daba50842540f4587da15ff5f1b855212cc781",
+          "publishedAt": "2026-11-18T00:56:56Z",
+          "editions": {
+            "lowPower": {
+              "name": "CoolMac (Low Power)",
+              "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
+              "sha256": "f22bcd24632e2b128bbe5b97f1daba50842540f4587da15ff5f1b855212cc781"
+            },
+            "highPower": {
+              "name": "CoolMac Boost (High Power)",
+              "downloadURL": "https://coolmac.pages.dev/CoolMac-Boost.dmg",
+              "sha256": "54a40d56b97c562965902adbea948199f86c2fd5458e287ac3c45266ad87a4df"
+            }
+          },
+          "releaseNotes": "Dual edition release."
         }
         """.data(using: .utf8)!
-        let manifest = try JSONDecoder().decode(AppUpdateManifest.self, from: json)
-        XCTAssertEqual(manifest.version, "1.2.3")
-        XCTAssertEqual(manifest.build, 7)
+        let rawManifest = try JSONDecoder().decode(AppUpdateManifest.self, from: json)
+        XCTAssertEqual(rawManifest.version, "1.3.3")
+        XCTAssertEqual(rawManifest.build, 12)
+        XCTAssertNotNil(rawManifest.editions)
+
+        let editionManifest = rawManifest.manifestForCurrentEdition()
+        if FanViewModel.isBoostEdition {
+            XCTAssertEqual(editionManifest.downloadURL, "https://coolmac.pages.dev/CoolMac-Boost.dmg")
+            XCTAssertEqual(editionManifest.sha256, "54a40d56b97c562965902adbea948199f86c2fd5458e287ac3c45266ad87a4df")
+        } else {
+            XCTAssertEqual(editionManifest.downloadURL, "https://coolmac.pages.dev/CoolMac.dmg")
+            XCTAssertEqual(editionManifest.sha256, "f22bcd24632e2b128bbe5b97f1daba50842540f4587da15ff5f1b855212cc781")
+        }
 
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("coolmac-sha256-test-\(UUID().uuidString).bin")
         defer { try? FileManager.default.removeItem(at: tempURL) }
@@ -1234,5 +1256,22 @@ final class FanControllerTests: XCTestCase {
         postClickOnStatusButton()
         XCTAssertTrue(statusController.isPopoverShown, "Clicking status item after outside dismissal must open cleanly")
         XCTAssertTrue(vm.isPopoverVisible)
+
+        // Test 6: Verify delegate popoverShouldClose integration
+        statusController.showPopover()
+        XCTAssertTrue(statusController.isPopoverShown)
+        XCTAssertTrue(statusController.popoverShouldClose(NSPopover()), "popoverShouldClose must return true")
+        statusController.closePopover()
+        XCTAssertFalse(statusController.isPopoverShown)
+
+        // Test 7: Verify rapid consecutive toggles (zero dropped clicks)
+        postClickOnStatusButton()
+        XCTAssertTrue(statusController.isPopoverShown)
+        postClickOnStatusButton()
+        XCTAssertFalse(statusController.isPopoverShown)
+        postClickOnStatusButton()
+        XCTAssertTrue(statusController.isPopoverShown)
+        postClickOnStatusButton()
+        XCTAssertFalse(statusController.isPopoverShown)
     }
 }

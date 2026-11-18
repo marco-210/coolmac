@@ -11,8 +11,12 @@ xcuserdata/
 
 # App bundles and DMG artifacts
 CoolMac.app/
+CoolMac Boost.app/
+CoolMac-Boost.app/
 MacFanController.app/
 .dmg_stage/
+.dmg_stage_boost/
+.dmg_test/
 *.dmg
 
 # Marketing video media
