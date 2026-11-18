@@ -63,11 +63,11 @@ public struct DashboardView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(FanViewModel.isBoostEdition ? "CoolMac Boost" : "CoolMac")
+                    Text("CoolMac")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(viewModel.isSimulatedMode ? "Simulation Active" : (FanViewModel.isBoostEdition ? "High Power · Boost" : "Thermal & Power"))
+                    Text(viewModel.isSimulatedMode ? "Simulation Active" : "Thermal & Power")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -1339,7 +1339,7 @@ public struct DashboardView: View {
                             TrioSettingsIcon(symbol: "arrow.down.app.fill", tint: .teal, size: 26)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                let appName = FanViewModel.isBoostEdition ? "CoolMac Boost" : "CoolMac"
+                                let appName = "CoolMac"
                                 Text("\(appName) v\(AutoUpdateService.shared.currentVersionString)")
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(.primary)

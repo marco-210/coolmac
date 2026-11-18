@@ -56,7 +56,7 @@ public struct AppUpdateManifest: Codable, Equatable, Sendable {
     }
 
     public func manifestForCurrentEdition() -> AppUpdateManifest {
-        let editionKey = FanViewModel.isBoostEdition ? "highPower" : "lowPower"
+        let editionKey = "lowPower"
         if let edition = editions?[editionKey] {
             return AppUpdateManifest(
                 version: self.version,
@@ -161,8 +161,7 @@ public final class AutoUpdateService {
     }
 
     public var currentVersionString: String {
-        let isRecognized = Bundle.main.bundleIdentifier == "com.coolmac.MacFanController" ||
-                           Bundle.main.bundleIdentifier == "com.coolmac.MacFanController.boost"
+        let isRecognized = Bundle.main.bundleIdentifier == "com.coolmac.MacFanController"
         if isRecognized,
            let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
            !short.isEmpty {
@@ -172,8 +171,7 @@ public final class AutoUpdateService {
     }
 
     public var currentBuildNumber: Int {
-        let isRecognized = Bundle.main.bundleIdentifier == "com.coolmac.MacFanController" ||
-                           Bundle.main.bundleIdentifier == "com.coolmac.MacFanController.boost"
+        let isRecognized = Bundle.main.bundleIdentifier == "com.coolmac.MacFanController"
         if isRecognized,
            let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
            let num = Int(raw) {
@@ -499,8 +497,8 @@ public final class AutoUpdateService {
         }
 
         let mountedVolumeURL = URL(fileURLWithPath: mountPoint, isDirectory: true)
-        let expectedApp = FanViewModel.isBoostEdition ? "CoolMac Boost.app" : "CoolMac.app"
-        let candidateNames = [expectedApp, "CoolMac Boost.app", "CoolMac.app", "MacFanController.app", "Mac Fan Controller.app"]
+        let expectedApp = "CoolMac.app"
+        let candidateNames = ["CoolMac.app", "MacFanController.app", "Mac Fan Controller.app"]
         let subAppURL = candidateNames
             .map { mountedVolumeURL.appendingPathComponent($0, isDirectory: true) }
             .first { FileManager.default.fileExists(atPath: $0.path) }
@@ -514,10 +512,10 @@ public final class AutoUpdateService {
         }
 
         let infoPlistURL = mountedAppURL.appendingPathComponent("Contents/Info.plist")
-        let allowedBundleIDs = ["com.coolmac.MacFanController", "com.coolmac.MacFanController.boost"]
+        let allowedBundleID = "com.coolmac.MacFanController"
         guard let infoDict = NSDictionary(contentsOf: infoPlistURL) as? [String: Any],
               let bundleID = infoDict["CFBundleIdentifier"] as? String,
-              allowedBundleIDs.contains(bundleID) else {
+              bundleID == allowedBundleID else {
             throw NSError(domain: "AutoUpdate", code: 8, userInfo: [
                 NSLocalizedDescriptionKey: "Downloaded application bundle identifier did not match CoolMac bundle identifiers."
             ])
@@ -541,7 +539,7 @@ public final class AutoUpdateService {
 
     private func launchDetachedInstallerAndTerminate(stagedAppURL: URL, workDir: URL) throws {
         let currentBundleURL = Bundle.main.bundleURL
-        let targetAppName = FanViewModel.isBoostEdition ? "CoolMac Boost.app" : "CoolMac.app"
+        let targetAppName = "CoolMac.app"
         let targetAppURL: URL
         let legacyBundleToRemove: String?
         if currentBundleURL.pathExtension == "app" {

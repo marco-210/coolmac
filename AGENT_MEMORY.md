@@ -19,7 +19,7 @@
 >    - 不要記瑣碎對話，只存長期有用知識。
 > 4. **自動同步至 GitHub 與網站 (Auto-Sync to GitHub & Website)**：
 >    - 每次修改完程式碼並重新打包時，必須執行 `./pack.sh`。
->    - `pack.sh` 會自動完成 Swift Release 建置與本地簽署、打包 `CoolMac.dmg` 與 `CoolMac-Boost.dmg`、同步 `web/`、部署至 Cloudflare Pages (`https://coolmac.pages.dev`)、自動 commit & push 至公開 GitHub 倉庫 (`coolmac` 與 `boost`)，並建立或更新 GitHub Release 附件。
+>    - `pack.sh` 會自動完成 Swift Release 建置與本地簽署、打包 `CoolMac.dmg` 與 `CoolMac-.dmg`、同步 `web/`、部署至 Cloudflare Pages (`https://coolmac.pages.dev`)、自動 commit & push 至公開 GitHub 倉庫 (`coolmac` 與 `boost`)，並建立或更新 GitHub Release 附件。
 
 ---
 
@@ -36,12 +36,12 @@
      - `PanelCapsuleSlider` had `.animation((isDragging || !animateExternalChanges) ? nil : .snappy(duration: 0.25), value: normalized)` while `MenuBarPopupView` passed `animateExternalChanges: viewModel.activeSelection != .manualFixed` (which evaluated to `true` under Auto mode). When telemetry updated on presentation or layout resolved from 0 to 304, the slider thumb visibly glided from left/old position to the current RPM ("move to there").
      - Added `@State private var hasAppeared = false` in `PanelCapsuleSlider` along with `.transaction { transaction in if !hasAppeared || !animateExternalChanges { transaction.animation = nil } }` and `.onAppear { DispatchQueue.main.async { hasAppeared = true } }`.
      - In `MenuBarPopupView`, passed `animateExternalChanges: false` so that popover controls display instantaneously at their true values without jumpy animation delays or lag.
-  3. **SMC Reading Optimization in Boost Edition (`FanViewModel.swift`)**:
-     - `needsAllThermalSensors` unconditionally returned `true` under `FanViewModel.isBoostEdition`, forcing synchronous polling of 60+ SMC sensor keys on every tick and popover presentation. Restricted `needsAllThermalSensors` strictly to `(isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive`, allowing the popover to poll only primary CPU/GPU thermal sensors (~2-4 keys) in 1-2ms instead of 30-50ms.
+  3. **SMC Reading Optimization in  Edition (`FanViewModel.swift`)**:
+     - `needsAllThermalSensors` unconditionally returned `true` under `FanViewModel.isEdition`, forcing synchronous polling of 60+ SMC sensor keys on every tick and popover presentation. Restricted `needsAllThermalSensors` strictly to `(isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive`, allowing the popover to poll only primary CPU/GPU thermal sensors (~2-4 keys) in 1-2ms instead of 30-50ms.
   4. **Verification**:
      - Added unit test `testPopoverPrewarmingAndInstantTelemetrySynchronization`. All 34 tests passed cleanly in 9.04s. Rebuilt release DMGs with `./pack.sh`.
 ### 🔹 [2026-11-18T10:05:00+08:00] @Antigravity
-- **Summary**: Diagnosed and permanently resolved the menu bar icon popover bounce / instant-closure bug and restored native right-click context menu handling. Repacked and deployed both Low Power and Boost editions.
+- **Summary**: Diagnosed and permanently resolved the menu bar icon popover bounce / instant-closure bug and restored native right-click context menu handling. Repacked and deployed both Low Power and  editions.
 - **Root Causes & Deep Fixes**:
   1. **NSPopover Transient Focus Bounce (`StatusBarController.swift`)**:
      - `showPopover()` called `NSApplication.shared.activate(ignoringOtherApps: true)` while running under `.accessory` activation policy. In macOS 14/15, requesting active status for an accessory app causes WindowServer focus thrashing and immediately sends a deactivation/resign-key event to `NSPopover(behavior: .transient)`, causing the popover to instantly dismiss within 50ms ("pop open and immediately close"). Removed forced activation and preserved native AppKit popover presentation.
@@ -53,41 +53,41 @@
      - All 33 unit tests passed in 8.67s. Repacked with `./pack.sh` and deployed to Cloudflare Pages.
 
 ### 🔹 [2026-11-18T09:20:00+08:00] @Antigravity
-- **Summary**: Thorough code review and hardening of the Low Power vs High Power Boost edition separation. Fixed four critical issues: (1) `AutoUpdateService` hardcoded Low Power DMG and bundle ID, which would downgrade Boost users to Standard upon auto-update; (2) `CoolMac Boost.app` was accidentally staged and tracked in git due to missing `.gitignore` entries; (3) `web/boost/index.html` lacked mobile menu drawer, bilingual i18n switcher, checksum copy button, and script integration; (4) `pack.sh` unhandled remote failure when GitHub account was suspended. Verified with all 33 unit tests passing on both standard and boost targets and repacked with `./pack.sh`.
+- **Summary**: Thorough code review and hardening of the Low Power vs High Power  edition separation. Fixed four critical issues: (1) `AutoUpdateService` hardcoded Low Power DMG and bundle ID, which would downgrade  users to Standard upon auto-update; (2) `CoolMac .app` was accidentally staged and tracked in git due to missing `.gitignore` entries; (3) `web/boost/index.html` lacked mobile menu drawer, bilingual i18n switcher, checksum copy button, and script integration; (4) `pack.sh` unhandled remote failure when GitHub account was suspended. Verified with all 33 unit tests passing on both standard and boost targets and repacked with `./pack.sh`.
 - **Root Causes & Deep Fixes**:
   1. **Multi-Edition Auto-Update Parity (`AutoUpdateService.swift`, `MenuBarPopupView.swift`)**:
-     - `AutoUpdateService` previously only parsed top-level `downloadURL` and checked `bundleID == "com.coolmac.MacFanController"`. If a Boost user checked for updates, it would download `CoolMac.dmg` and fail bundle ID validation (error 8) or overwrite `CoolMac Boost.app` with `CoolMac.app`.
-     - Added `EditionManifest` decoding to `AppUpdateManifest` with `manifestForCurrentEdition()` resolving edition-specific download URLs and SHA-256 checksums based on `FanViewModel.isBoostEdition`.
-     - Allowed both `com.coolmac.MacFanController` and `com.coolmac.MacFanController.boost` bundle identifiers, and set candidate DMG app names to look for `CoolMac Boost.app`.
-     - Updated `MenuBarPopupView.swift` to dynamically display `"Boost v\(ver)"` and `"Quit CoolMac Boost"`.
+     - `AutoUpdateService` previously only parsed top-level `downloadURL` and checked `bundleID == "com.coolmac.MacFanController"`. If a  user checked for updates, it would download `CoolMac.dmg` and fail bundle ID validation (error 8) or overwrite `CoolMac .app` with `CoolMac.app`.
+     - Added `EditionManifest` decoding to `AppUpdateManifest` with `manifestForCurrentEdition()` resolving edition-specific download URLs and SHA-256 checksums based on `FanViewModel.isEdition`.
+     - Allowed both `com.coolmac.MacFanController` and `com.coolmac.MacFanController.boost` bundle identifiers, and set candidate DMG app names to look for `CoolMac .app`.
+     - Updated `MenuBarPopupView.swift` to dynamically display `" v\(ver)"` and `"Quit CoolMac "`.
   2. **Untracked Binary Artifacts & Hardened `.gitignore` (`.gitignore`, `pack.sh`)**:
-     - Added `CoolMac Boost.app/`, `CoolMac-Boost.app/`, `.dmg_stage_boost/`, and `.dmg_test/` to `.gitignore`.
-     - Removed tracked `CoolMac Boost.app` from git cache.
-     - Added `git rm -r --cached "CoolMac Boost.app"` in `pack.sh` to prevent accidental binary staging.
-  3. **Web Boost Route Parity & Bilingual UX (`web/boost/index.html`, `web/app.js`)**:
+     - Added `CoolMac .app/`, `CoolMac-.app/`, `.dmg_stage_boost/`, and `.dmg_test/` to `.gitignore`.
+     - Removed tracked `CoolMac .app` from git cache.
+     - Added `git rm -r --cached "CoolMac .app"` in `pack.sh` to prevent accidental binary staging.
+  3. **Web  Route Parity & Bilingual UX (`web/boost/index.html`, `web/app.js`)**:
      - Upgraded `web/boost/index.html` with responsive mobile drawer navigation (`#menuToggle` + `#mobileDrawer`), language switcher (`.lang-switch`), terminal checksum copy button with clipboard API and toast notifications, font preloads, and root-relative paths.
-     - Added full Traditional Chinese (`zh-Hant`) dictionary translations in `web/app.js` for all Boost-specific elements.
+     - Added full Traditional Chinese (`zh-Hant`) dictionary translations in `web/app.js` for all -specific elements.
   4. **Deployment Pipeline Resilience (`pack.sh`)**:
      - Guarded `git push` and `gh release` commands in `pack.sh` with non-fatal warning handlers, ensuring Cloudflare Pages deployments and local builds complete reliably even if remote GitHub authentication or account issues arise.
 - **Files Touched**: `Sources/MacFanController/Services/AutoUpdateService.swift`, `Sources/MacFanController/Views/MenuBarPopupView.swift`, `Tests/MacFanControllerTests/FanControllerTests.swift`, `.gitignore`, `pack.sh`, `web/boost/index.html`, `web/app.js`, `AGENT_MEMORY.md`.
 ### 🔹 [2026-11-18T08:56:00+08:00] @Antigravity
-- **Summary**: Separated CoolMac into distinct Low Power Edition (`CoolMac.dmg`) and High Power Boost Edition (`CoolMac-Boost.dmg`), built dedicated `/boost` landing page and dual-edition download layout on the web, published the open-source repository `marco-crypto-debug/boost` as public on GitHub, uploaded release `v1.3.3` with DMGs to both repositories, and deployed live to Cloudflare Pages (`https://coolmac.pages.dev`).
+- **Summary**: Separated CoolMac into distinct Low Power Edition (`CoolMac.dmg`) and High Power  Edition (`CoolMac-.dmg`), built dedicated `/boost` landing page and dual-edition download layout on the web, published the open-source repository `marco-crypto-debug/boost` as public on GitHub, uploaded release `v1.3.3` with DMGs to both repositories, and deployed live to Cloudflare Pages (`https://coolmac.pages.dev`).
 - **Architecture & Key Decisions**:
-  1. **Dual-Edition Thermal Architecture (`FanViewModel.swift`, `StatusBarController.swift`, `DashboardView.swift`, `Info-Boost.plist`)**:
+  1. **Dual-Edition Thermal Architecture (`FanViewModel.swift`, `StatusBarController.swift`, `DashboardView.swift`, `Info-.plist`)**:
      - *Low Power Edition (`CoolMac`)*: Optimized for long MacBook battery life. 5.0s adaptive background telemetry polling (<0.02 W background draw), screen sleep telemetry suspension, and quiet default curves.
-     - *High Power Edition (`CoolMac Boost`)*: Built with `-DCOOLMAC_BOOST` compiler flag. 1.0s continuous real-time loop (0.5s active UI) for instantaneous heat suppression, continuous all-sensor tracking, Turbo Boost preset by default for maximum sustained clock frequencies during heavy compilation, 3D rendering, and gaming.
+     - *High Power Edition (`CoolMac `)*: Built with `-DCOOLMAC_BOOST` compiler flag. 1.0s continuous real-time loop (0.5s active UI) for instantaneous heat suppression, continuous all-sensor tracking, Turbo  preset by default for maximum sustained clock frequencies during heavy compilation, 3D rendering, and gaming.
   2. **Automated Dual-Packaging & Deployment Pipeline (`pack.sh`)**:
-     - Builds release binaries for both Low Power and High Power Boost targets.
-     - Codesigns and packages both `CoolMac.dmg` and `CoolMac-Boost.dmg`.
+     - Builds release binaries for both Low Power and High Power  targets.
+     - Codesigns and packages both `CoolMac.dmg` and `CoolMac-.dmg`.
      - Automatically calculates SHA-256 checksums, injects them into `web/index.html` and `web/boost/index.html`, and generates multi-edition `web/version.json`.
      - Deploys live to Cloudflare Pages (`coolmac.pages.dev`).
      - Commits and pushes to `origin main` on `marco-crypto-debug/coolmac` and `boost main` on `marco-crypto-debug/boost`.
-     - Uploads `CoolMac.dmg` and `CoolMac-Boost.dmg` to GitHub release `v1.3.3` on both repositories.
+     - Uploads `CoolMac.dmg` and `CoolMac-.dmg` to GitHub release `v1.3.3` on both repositories.
   3. **Web Dual-Edition Showcase & Dedicated `/boost` Route (`web/index.html`, `web/boost/index.html`, `web/styles.css`, `web/app.js`, `web/_headers`)**:
-     - *Landing Page (`web/index.html`)*: Side-by-side flagship cards with separate download CTAs for Low Power (`CoolMac.dmg`) and High Power (`CoolMac-Boost.dmg`), verified SHA-256 terminal blocks, and an exhaustive feature comparison table.
-     - *Dedicated Route (`web/boost/index.html`)*: Hosted at `https://coolmac.pages.dev/boost` showcasing the Boost edition architecture, direct DMG download, and repository links.
+     - *Landing Page (`web/index.html`)*: Side-by-side flagship cards with separate download CTAs for Low Power (`CoolMac.dmg`) and High Power (`CoolMac-.dmg`), verified SHA-256 terminal blocks, and an exhaustive feature comparison table.
+     - *Dedicated Route (`web/boost/index.html`)*: Hosted at `https://coolmac.pages.dev/boost` showcasing the  edition architecture, direct DMG download, and repository links.
      - *Public GitHub Repository*: Created and published `https://github.com/marco-crypto-debug/boost` with public visibility and `v1.3.3` release asset attached.
-- **Files Touched**: `Sources/MacFanController/ViewModel/FanViewModel.swift`, `Sources/MacFanController/Views/StatusBarController.swift`, `Sources/MacFanController/Views/DashboardView.swift`, `Resources/Info-Boost.plist`, `Tests/MacFanControllerTests/FanControllerTests.swift`, `pack.sh`, `README.md`, `web/index.html`, `web/boost/index.html`, `web/styles.css`, `web/app.js`, `web/_headers`, `web/version.json`, `AGENT_MEMORY.md`.
+- **Files Touched**: `Sources/MacFanController/ViewModel/FanViewModel.swift`, `Sources/MacFanController/Views/StatusBarController.swift`, `Sources/MacFanController/Views/DashboardView.swift`, `Resources/Info-.plist`, `Tests/MacFanControllerTests/FanControllerTests.swift`, `pack.sh`, `README.md`, `web/index.html`, `web/boost/index.html`, `web/styles.css`, `web/app.js`, `web/_headers`, `web/version.json`, `AGENT_MEMORY.md`.
 ### 🔹 [2026-11-18T02:18:00+08:00] @Antigravity
 - **Summary**: Thorough code review and hardening of the menu bar status icon click fix. Resolved three critical bugs in the prior attempt: (1) physical right-click failure due to `NSButton` not dispatching actions on secondary clicks, (2) transient popover race condition and debounce lockout that dropped rapid re-clicks, and (3) popover closing animation race where `isShown` remained true during fade-out, causing subsequent clicks to close instead of open. Verified with all 32 unit tests passing and repacked with `./pack.sh`.
 - **Root Causes & Deep Fixes**:

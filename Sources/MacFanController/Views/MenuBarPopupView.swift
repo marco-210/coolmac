@@ -1,11 +1,12 @@
 import SwiftUI
 import AppKit
 
+public enum PopoverRoute: Equatable, Sendable {
+    case summary
+    case batteryDetails
+}
+
 public struct MenuBarPopupView: View {
-    public enum PopoverRoute: Equatable, Sendable {
-        case summary
-        case batteryDetails
-    }
 
     @Environment(\.colorScheme) private var colorScheme
     @Bindable public var viewModel: FanViewModel
@@ -42,7 +43,7 @@ public struct MenuBarPopupView: View {
     private var appVersionText: String {
         let isRecognized = Bundle.main.bundleIdentifier == "com.coolmac.MacFanController" ||
                            Bundle.main.bundleIdentifier == "com.coolmac.MacFanController.boost"
-        let prefix = FanViewModel.isBoostEdition ? "Boost v" : "v"
+        let prefix = "v"
         if isRecognized,
            let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             return "\(prefix)\(short)"
@@ -328,38 +329,50 @@ public struct MenuBarPopupView: View {
         .padding(.horizontal, 4)
     }
 
+    @ViewBuilder
+    private func presetButton(for preset: BuiltinPresetType) -> some View {
+        let isSelected = (viewModel.activeSelection == .builtin(preset))
+        Button {
+            viewModel.selectPreset(.builtin(preset))
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: preset.iconName)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+                    .frame(width: 14)
+
+                Text(preset.rawValue)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor
+                            : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private var presetsGridSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                ForEach(BuiltinPresetType.allCases, id: \.self) { preset in
-                    let isSelected = (viewModel.activeSelection == .builtin(preset))
-                    Button {
-                        viewModel.selectPreset(.builtin(preset))
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: preset.iconName)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(isSelected ? Color.white : Color.accentColor)
-                                .frame(width: 14)
-
-                            Text(preset.rawValue)
-                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6.5)
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(
-                                    isSelected
-                                        ? Color.accentColor
-                                        : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)
-                                )
-                        )
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                GridRow {
+                    ForEach(BuiltinPresetType.allCases.prefix(2), id: \.self) { preset in
+                        presetButton(for: preset)
                     }
-                    .buttonStyle(.plain)
+                }
+                GridRow {
+                    ForEach(BuiltinPresetType.allCases.suffix(from: 2), id: \.self) { preset in
+                        presetButton(for: preset)
+                    }
                 }
             }
 
@@ -444,29 +457,33 @@ public struct MenuBarPopupView: View {
                     value: Binding<Double>(
                         get: { viewModel.sliderRPM(for: firstFan) },
                         set: { val in
-                            viewModel.setManualRPM(fanIndex: firstFan.id, rpm: Float(val))
+                            viewModel.setManualRPM(fanIndex: firstFan.id, rpm: Float(val), persist: false)
                         }
                     ),
                     in: 0.0...maxBound,
                     detentValue: detentBound,
                     leadingSymbol: "fanblades.fill",
                     tint: .teal,
-                    animateExternalChanges: false
+                    animateExternalChanges: viewModel.activeSelection != .manualFixed,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            viewModel.persistManualRPM()
+                        }
+                    }
                 )
 
-                HStack(spacing: 0) {
-                    Text("0 (Off)")
+                HStack {
+                    Text("0")
                         .foregroundStyle(isFanOff ? .orange : .secondary)
-                    Spacer().frame(width: 18)
-                    Text("\(Int(detentBound).formatted()) RPM")
-                    Spacer(minLength: 8)
-                    Text("\(Int(maxBound).formatted()) Max")
+                    Spacer()
+                    Text("\(Int(detentBound).formatted())")
+                    Spacer()
+                    Text("\(Int(maxBound).formatted())")
                 }
-                .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                .font(.system(size: 10, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.trailing, 2)
+                .padding(.horizontal, 2)
             }
         }
     }
@@ -702,7 +719,7 @@ public struct MenuBarPopupView: View {
                 Button(role: .destructive) {
                     NSApplication.shared.terminate(nil)
                 } label: {
-                    Label(FanViewModel.isBoostEdition ? "Quit CoolMac Boost" : "Quit CoolMac", systemImage: "power")
+                    Label("Quit CoolMac", systemImage: "power")
                 }
             } label: {
                 PanelActionGlyph(systemName: "ellipsis.circle", size: 14, isHovered: isMenuHovered)
@@ -1016,7 +1033,7 @@ public struct MenuBarPopupView: View {
                 .foregroundStyle(.blue)
 
             VStack(alignment: .leading, spacing: 1) {
-                let titleApp = FanViewModel.isBoostEdition ? "CoolMac Boost" : "CoolMac"
+                let titleApp = "CoolMac"
                 Text("\(titleApp) v\(manifest.version) Available")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.primary)
@@ -1060,7 +1077,7 @@ public struct MenuBarPopupView: View {
     }
 }
 
-private struct VerticalCapLayout: Layout {
+struct VerticalCapLayout: Layout {
     var maxHeight: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

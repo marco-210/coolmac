@@ -172,14 +172,12 @@ public struct PanelCapsuleSlider: View {
                 value: normalized
             )
             .transaction { transaction in
-                if !hasAppeared || !animateExternalChanges {
+                if !hasAppeared {
                     transaction.animation = nil
                 }
             }
             .onAppear {
-                DispatchQueue.main.async {
-                    hasAppeared = true
-                }
+                hasAppeared = true
             }
             .onHover { hovering in
                 isHovered = hovering

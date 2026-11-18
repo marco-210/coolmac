@@ -41,11 +41,6 @@ public enum DashboardSection: String, CaseIterable, Identifiable, Sendable {
 public final class FanViewModel: @unchecked Sendable {
     public static let shared = FanViewModel()
 
-    #if COOLMAC_BOOST
-    public static let isBoostEdition = true
-    #else
-    public static let isBoostEdition = false
-    #endif
 
     public var selectedDashboardSection: DashboardSection = .cooling {
         didSet {
@@ -268,15 +263,7 @@ public final class FanViewModel: @unchecked Sendable {
         presetManager.loadPresets()
         UserDefaults.standard.removeObject(forKey: "com.coolmac.batteryChargeSettings.v1")
         self.customPresets = presetManager.customPresets
-        #if COOLMAC_BOOST
-        if presetManager.activeSelection == .builtin(.auto) {
-            self.activeSelection = .builtin(.turbo)
-        } else {
-            self.activeSelection = presetManager.activeSelection
-        }
-        #else
         self.activeSelection = presetManager.activeSelection
-        #endif
         self.menuBarSettings = presetManager.menuBarSettings
         self.powerAutomation = presetManager.powerAutomation
         for (fanId, savedRPM) in presetManager.savedManualRPM where savedRPM.isFinite {
@@ -564,9 +551,6 @@ public final class FanViewModel: @unchecked Sendable {
     }
 
     internal var desiredPollInterval: TimeInterval {
-        if FanViewModel.isBoostEdition {
-            return isAnyUIVisible ? 0.5 : 1.0
-        }
         if isAnyUIVisible {
             return 2.0
         }
@@ -738,12 +722,9 @@ public final class FanViewModel: @unchecked Sendable {
     public func pollTelemetry(forceFull: Bool = false) {
         lastTelemetryPollUptime = ProcessInfo.processInfo.systemUptime
         if isTelemetryActive && !isAnyUIVisible && !forceFull && !isSimulatedMode {
-            let needsBackgroundThermals = menuBarSettings.showCPUTemp
-                || menuBarSettings.showGPUTemp
-                || activeSelection != .builtin(.auto)
-                || isSafetyTripped
-            let needsMenuWatts = menuBarSettings.showPowerWatts
-                || (menuBarSettings.iconStyle == .trioRing && menuBarSettings.trioCenterSlot == .powerWatts)
+            // ALWAYS read primary thermals and power for background freshness
+            let needsBackgroundThermals = true 
+            let needsMenuWatts = true 
 
             let snapshot = smc.readSnapshot(
                 includeThermalSensors: needsBackgroundThermals,
@@ -945,7 +926,7 @@ public final class FanViewModel: @unchecked Sendable {
         rescheduleTimerIfNeeded()
     }
 
-    public func setManualRPM(fanIndex: Int, rpm: Float) {
+    public func setManualRPM(fanIndex: Int, rpm: Float, persist: Bool = true) {
         guard rpm.isFinite else { return }
 
         if let targetFan = fans.first(where: { $0.id == fanIndex }) {
@@ -989,6 +970,13 @@ public final class FanViewModel: @unchecked Sendable {
             }
         }
 
+        if persist {
+            presetManager.saveManualRPM(manualRPM)
+            selectPreset(.manualFixed)
+        }
+    }
+
+    public func persistManualRPM() {
         presetManager.saveManualRPM(manualRPM)
         selectPreset(.manualFixed)
     }

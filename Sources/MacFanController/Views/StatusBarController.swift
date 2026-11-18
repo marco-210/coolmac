@@ -203,7 +203,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         button.imageHugsTitle = true
         button.imageScaling = .scaleNone
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
-        button.toolTip = FanViewModel.isBoostEdition ? "CoolMac Boost (High Power)" : "CoolMac"
+        button.toolTip = "CoolMac"
 
         let gr = NSClickGestureRecognizer(target: self, action: #selector(handleSecondaryClick(_:)))
         gr.buttonMask = 0x2
@@ -221,9 +221,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc public func mouseEntered(with event: NSEvent) {
-        if !isPopoverShown {
-            viewModel.prewarmTelemetryForPopover()
-        }
+        // No-op: Telemetry is always kept fresh in background
     }
 
     @objc public func mouseExited(with event: NSEvent) {
@@ -520,7 +518,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         }
 
         let now = ProcessInfo.processInfo.systemUptime
-        let wasClosedByThisClick = isClosingFromStatusItemClick || (lastCloseFromStatusButtonClickUptime > 0 && (now - lastCloseFromStatusButtonClickUptime < 0.45))
+        let wasClosedByThisClick = isClosingFromStatusItemClick
         isClosingFromStatusItemClick = false
         lastCloseFromStatusButtonClickUptime = 0
 
@@ -546,34 +544,27 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         isClosingFromStatusItemClick = false
         lastCloseFromStatusButtonClickUptime = 0
 
-        // 1. Ensure telemetry and slider values are pre-warmed & synchronized BEFORE creating the popover view
         viewModel.setPopoverVisible(true)
-        viewModel.prewarmTelemetryForPopover()
 
-        let rootView = MenuBarPopupView(
-            viewModel: viewModel,
-            showsStandaloneBackground: false,
-            onDismissPopover: { [weak self] in
-                self?.closePopover()
-            },
-            onOpenDashboard: { [weak self] in
-                self?.onOpenDashboard(nil)
-            }
-        )
-        let hosting = NSHostingController(rootView: rootView)
-        hosting.sizingOptions = [.preferredContentSize]
-        hosting.safeAreaRegions = []
-        hosting.view.layoutSubtreeIfNeeded()
-        popover.contentSize = hosting.view.fittingSize
-        popover.contentViewController = hosting
+        if popover.contentViewController == nil {
+            let rootView = MenuBarPopupView(
+                viewModel: viewModel,
+                initialRoute: .summary,
+                showsStandaloneBackground: false,
+                onDismissPopover: { [weak self] in
+                    self?.closePopover()
+                },
+                onOpenDashboard: { [weak self] in
+                    self?.onOpenDashboard(nil)
+                }
+            )
+            let hosting = NSHostingController(rootView: rootView)
+            hosting.safeAreaRegions = []
+            popover.contentViewController = hosting
+        }
 
         button.isHighlighted = true
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.isPopoverShown else { return }
-            self.statusItem.button?.isHighlighted = true
-        }
     }
 
     public func closePopover() {
@@ -668,7 +659,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
         menu.addItem(.separator())
 
-        let quitTitle = FanViewModel.isBoostEdition ? "Quit CoolMac Boost" : "Quit CoolMac"
+        let quitTitle = "Quit CoolMac"
         let quitItem = NSMenuItem(title: quitTitle, action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)

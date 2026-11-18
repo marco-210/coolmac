@@ -804,13 +804,8 @@ final class FanControllerTests: XCTestCase {
         XCTAssertNotNil(rawManifest.editions)
 
         let editionManifest = rawManifest.manifestForCurrentEdition()
-        if FanViewModel.isBoostEdition {
-            XCTAssertEqual(editionManifest.downloadURL, "https://coolmac.pages.dev/CoolMac-Boost.dmg")
-            XCTAssertEqual(editionManifest.sha256, "54a40d56b97c562965902adbea948199f86c2fd5458e287ac3c45266ad87a4df")
-        } else {
-            XCTAssertEqual(editionManifest.downloadURL, "https://coolmac.pages.dev/CoolMac.dmg")
-            XCTAssertEqual(editionManifest.sha256, "f22bcd24632e2b128bbe5b97f1daba50842540f4587da15ff5f1b855212cc781")
-        }
+        XCTAssertEqual(editionManifest.downloadURL, "https://coolmac.pages.dev/CoolMac.dmg")
+        XCTAssertEqual(editionManifest.sha256, "f22bcd24632e2b128bbe5b97f1daba50842540f4587da15ff5f1b855212cc781")
 
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("coolmac-sha256-test-\(UUID().uuidString).bin")
         defer { try? FileManager.default.removeItem(at: tempURL) }
@@ -1002,13 +997,13 @@ final class FanControllerTests: XCTestCase {
         vm.setPopoverVisible(false)
         vm.setDashboardVisible(false)
         XCTAssertFalse(vm.isAnyUIVisible)
-        let expectedClosedInterval: TimeInterval = FanViewModel.isBoostEdition ? 1.0 : 5.0
+        let expectedClosedInterval: TimeInterval = 5.0
         XCTAssertEqual(vm.desiredPollInterval, expectedClosedInterval, accuracy: 0.001)
 
         // 2. When Popover is visible, polling interval matches edition (2.0s for standard, 0.5s for boost)
         vm.setPopoverVisible(true)
         XCTAssertTrue(vm.isAnyUIVisible)
-        let expectedOpenInterval: TimeInterval = FanViewModel.isBoostEdition ? 0.5 : 2.0
+        let expectedOpenInterval: TimeInterval = 2.0
         XCTAssertEqual(vm.desiredPollInterval, expectedOpenInterval, accuracy: 0.001)
         vm.setPopoverVisible(false)
 
