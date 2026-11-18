@@ -1313,5 +1313,36 @@ final class FanControllerTests: XCTestCase {
         button.performClick(nil)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertTrue(statusController.isPopoverShown, "Subsequent user click must cleanly open the popover")
+
+        // Test 9: Verify secondary click gesture recognizer is attached for right-click context menu
+        let hasSecondaryGR = button.gestureRecognizers.contains { gr in
+            if let clickGR = gr as? NSClickGestureRecognizer {
+                return clickGR.buttonMask == 0x2
+            }
+            return false
+        }
+        XCTAssertTrue(hasSecondaryGR, "Status button must have NSClickGestureRecognizer configured with buttonMask == 0x2 for right clicks")
+
+        // Test 10: Outside click on desktop does NOT mark status button close
+        let desktopClickEvent = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: NSPoint(x: 9999, y: 9999),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: 99999,
+            context: nil,
+            eventNumber: 5,
+            clickCount: 1,
+            pressure: 1.0
+        )
+        XCTAssertFalse(statusController.isClickOnStatusButton(event: desktopClickEvent), "Click on distant desktop must not hit-test as status button")
+        statusController.closePopover()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(statusController.isPopoverShown)
+
+        // Immediate click on button opens cleanly after outside click
+        button.performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(statusController.isPopoverShown, "Click on status item following desktop dismissal must open popover immediately")
     }
 }

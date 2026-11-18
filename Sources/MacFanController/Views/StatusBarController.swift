@@ -146,6 +146,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var screenWakeObserver: NSObjectProtocol?
     private var systemSleepObserver: NSObjectProtocol?
     private var systemWakeObserver: NSObjectProtocol?
+    private var secondaryClickRecognizer: NSClickGestureRecognizer?
     private var isClosingFromStatusItemClick = false
     private var lastCloseFromStatusButtonClickUptime: TimeInterval = 0
     private var isScreenSleeping = false
@@ -181,6 +182,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         isObserving = false
         stopFanSpinTimer()
         removeScreenSleepObservers()
+        if let gr = secondaryClickRecognizer, let button = statusItem.button {
+            button.removeGestureRecognizer(gr)
+            secondaryClickRecognizer = nil
+        }
         popover.contentViewController = nil
         NSStatusBar.system.removeStatusItem(statusItem)
     }
@@ -189,28 +194,40 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         guard let button = statusItem.button else { return }
         button.target = self
         button.action = #selector(handleStatusBarClick(_:))
-        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        button.sendAction(on: [.leftMouseUp])
         button.imageHugsTitle = true
         button.imageScaling = .scaleNone
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
         button.toolTip = FanViewModel.isBoostEdition ? "CoolMac Boost (High Power)" : "CoolMac"
+
+        let gr = NSClickGestureRecognizer(target: self, action: #selector(handleSecondaryClick(_:)))
+        gr.buttonMask = 0x2
+        button.addGestureRecognizer(gr)
+        self.secondaryClickRecognizer = gr
+    }
+
+    @objc private func handleSecondaryClick(_ recognizer: NSClickGestureRecognizer) {
+        guard recognizer.state == .ended, let button = statusItem.button else { return }
+        closePopover()
+        presentContextMenu(from: button)
     }
 
     func isClickOnStatusButton(event: NSEvent? = nil) -> Bool {
         guard let button = statusItem.button, let window = button.window else { return false }
+        let effEvent = event ?? NSApplication.shared.currentEvent
+        if let effEvent {
+            let isSameWindow = (effEvent.window === window) || (effEvent.windowNumber != 0 && effEvent.windowNumber == window.windowNumber)
+            if isSameWindow {
+                return true
+            }
+        }
         let mouseLoc = NSEvent.mouseLocation
         let buttonScreenRect = window.convertToScreen(button.convert(button.bounds, to: nil))
-        if buttonScreenRect.insetBy(dx: -4, dy: -4).contains(mouseLoc) {
+        if buttonScreenRect.insetBy(dx: -6, dy: -6).contains(mouseLoc) {
             return true
         }
-        if let event {
-            let isSameWindow = (event.window === window) || (event.windowNumber != 0 && event.windowNumber == window.windowNumber)
-            if isSameWindow {
-                let pointInButton = button.convert(event.locationInWindow, from: nil)
-                if button.bounds.insetBy(dx: -4, dy: -4).contains(pointInButton) {
-                    return true
-                }
-            }
+        if window.frame.insetBy(dx: -4, dy: -4).contains(mouseLoc) {
+            return true
         }
         return false
     }
@@ -479,11 +496,12 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         }
 
         let now = ProcessInfo.processInfo.systemUptime
-        let closedRecentlyByThisButton = isClosingFromStatusItemClick || (now - lastCloseFromStatusButtonClickUptime < 0.5)
+        let wasClosedByThisClick = isClosingFromStatusItemClick || (lastCloseFromStatusButtonClickUptime > 0 && (now - lastCloseFromStatusButtonClickUptime < 0.45))
         isClosingFromStatusItemClick = false
         lastCloseFromStatusButtonClickUptime = 0
 
-        if closedRecentlyByThisButton {
+        if wasClosedByThisClick {
+            closePopover()
             return
         }
 
@@ -522,12 +540,20 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         lastCloseFromStatusButtonClickUptime = 0
         viewModel.setPopoverVisible(true)
         button.isHighlighted = true
-        NSApplication.shared.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isPopoverShown else { return }
+            self.statusItem.button?.isHighlighted = true
+        }
     }
 
     public func closePopover() {
-        guard isPopoverShown else { return }
+        guard isPopoverShown else {
+            statusItem.button?.isHighlighted = false
+            viewModel.setPopoverVisible(false)
+            return
+        }
         statusItem.button?.isHighlighted = false
         viewModel.setPopoverVisible(false)
         popover.close()
@@ -549,7 +575,9 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     public func popoverWillClose(_ notification: Notification) {
-        notifyPopoverShouldClose()
+        // Intentionally do not call notifyPopoverShouldClose here:
+        // popoverWillClose runs on all closures (including programmatic closePopover).
+        // Only popoverShouldClose denotes an outside user click event.
     }
 
     public func popoverDidClose(_ notification: Notification) {
