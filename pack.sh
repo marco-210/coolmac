@@ -48,15 +48,14 @@ echo "✅ CoolMac.dmg SHA-256: ${SHA256_LOW}"
 
 echo "=== 2. Building CoolMac Boost (High Power Release) ==="
 swift build -c release -Xswiftc -DCOOLMAC_BOOST
-BIN_DIR_BOOST="$(swift build -c release --show-bin-path)"
 
 echo "=== Assembling CoolMac Boost.app (High Power) ==="
 rm -rf "CoolMac Boost.app" "CoolMac-Boost.app"
 mkdir -p "CoolMac Boost.app/Contents/MacOS" \
          "CoolMac Boost.app/Contents/Resources"
 
-cp "${BIN_DIR_BOOST}/MacFanController" "CoolMac Boost.app/Contents/MacOS/${EXEC_NAME}"
-cp "${BIN_DIR_BOOST}/MacFanHelper" "CoolMac Boost.app/Contents/MacOS/MacFanHelper"
+cp "${BIN_DIR}/MacFanController" "CoolMac Boost.app/Contents/MacOS/${EXEC_NAME}"
+cp "${BIN_DIR}/MacFanHelper" "CoolMac Boost.app/Contents/MacOS/MacFanHelper"
 cp Resources/Info-Boost.plist "CoolMac Boost.app/Contents/Info.plist"
 printf 'APPL????' > "CoolMac Boost.app/Contents/PkgInfo"
 cp Resources/AppIcon.icns "CoolMac Boost.app/Contents/Resources/AppIcon.icns"
@@ -71,7 +70,7 @@ codesign --verify --deep --strict --verbose=2 "CoolMac Boost.app"
 echo "=== Creating CoolMac-Boost.dmg (High Power Package) ==="
 rm -rf .dmg_stage_boost CoolMac-Boost.dmg
 mkdir -p .dmg_stage_boost
-cp -R "CoolMac Boost.app" .dmg_stage_boost/"CoolMac Boost.app"
+cp -R "CoolMac Boost.app" .dmg_stage_boost/
 ln -s /Applications .dmg_stage_boost/Applications
 hdiutil create -volname "CoolMac Boost" -srcfolder .dmg_stage_boost -ov -format UDZO CoolMac-Boost.dmg
 rm -rf .dmg_stage_boost
@@ -170,13 +169,14 @@ if [ "${SKIP_GITHUB_SYNC:-0}" != "1" ]; then
     # 1. coolmac repo
     gh repo edit marco-crypto-debug/coolmac --visibility public 2>/dev/null || true
     TAG="v${VERSION}"
-    if gh release view "$TAG" >/dev/null 2>&1; then
+    if gh release view "$TAG" --repo marco-crypto-debug/coolmac >/dev/null 2>&1; then
       echo "Updating release assets on coolmac for $TAG..."
-      gh release upload "$TAG" CoolMac.dmg CoolMac-Boost.dmg --clobber
+      gh release upload "$TAG" CoolMac.dmg CoolMac-Boost.dmg --repo marco-crypto-debug/coolmac --clobber
       echo "✅ Updated coolmac release assets for $TAG."
     else
       echo "Creating new release $TAG on coolmac..."
       gh release create "$TAG" CoolMac.dmg CoolMac-Boost.dmg \
+        --repo marco-crypto-debug/coolmac \
         --title "CoolMac v${VERSION} (Build ${BUILD})" \
         --notes "CoolMac v${VERSION} (Build ${BUILD}) production release: includes Low Power Edition (CoolMac.dmg) and High Power Boost Edition (CoolMac-Boost.dmg)."
       echo "✅ Created coolmac release $TAG."
