@@ -25,6 +25,24 @@
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-18T09:20:00+08:00] @Antigravity
+- **Summary**: Thorough code review and hardening of the Low Power vs High Power Boost edition separation. Fixed four critical issues: (1) `AutoUpdateService` hardcoded Low Power DMG and bundle ID, which would downgrade Boost users to Standard upon auto-update; (2) `CoolMac Boost.app` was accidentally staged and tracked in git due to missing `.gitignore` entries; (3) `web/boost/index.html` lacked mobile menu drawer, bilingual i18n switcher, checksum copy button, and script integration; (4) `pack.sh` unhandled remote failure when GitHub account was suspended. Verified with all 33 unit tests passing on both standard and boost targets and repacked with `./pack.sh`.
+- **Root Causes & Deep Fixes**:
+  1. **Multi-Edition Auto-Update Parity (`AutoUpdateService.swift`, `MenuBarPopupView.swift`)**:
+     - `AutoUpdateService` previously only parsed top-level `downloadURL` and checked `bundleID == "com.coolmac.MacFanController"`. If a Boost user checked for updates, it would download `CoolMac.dmg` and fail bundle ID validation (error 8) or overwrite `CoolMac Boost.app` with `CoolMac.app`.
+     - Added `EditionManifest` decoding to `AppUpdateManifest` with `manifestForCurrentEdition()` resolving edition-specific download URLs and SHA-256 checksums based on `FanViewModel.isBoostEdition`.
+     - Allowed both `com.coolmac.MacFanController` and `com.coolmac.MacFanController.boost` bundle identifiers, and set candidate DMG app names to look for `CoolMac Boost.app`.
+     - Updated `MenuBarPopupView.swift` to dynamically display `"Boost v\(ver)"` and `"Quit CoolMac Boost"`.
+  2. **Untracked Binary Artifacts & Hardened `.gitignore` (`.gitignore`, `pack.sh`)**:
+     - Added `CoolMac Boost.app/`, `CoolMac-Boost.app/`, `.dmg_stage_boost/`, and `.dmg_test/` to `.gitignore`.
+     - Removed tracked `CoolMac Boost.app` from git cache.
+     - Added `git rm -r --cached "CoolMac Boost.app"` in `pack.sh` to prevent accidental binary staging.
+  3. **Web Boost Route Parity & Bilingual UX (`web/boost/index.html`, `web/app.js`)**:
+     - Upgraded `web/boost/index.html` with responsive mobile drawer navigation (`#menuToggle` + `#mobileDrawer`), language switcher (`.lang-switch`), terminal checksum copy button with clipboard API and toast notifications, font preloads, and root-relative paths.
+     - Added full Traditional Chinese (`zh-Hant`) dictionary translations in `web/app.js` for all Boost-specific elements.
+  4. **Deployment Pipeline Resilience (`pack.sh`)**:
+     - Guarded `git push` and `gh release` commands in `pack.sh` with non-fatal warning handlers, ensuring Cloudflare Pages deployments and local builds complete reliably even if remote GitHub authentication or account issues arise.
+- **Files Touched**: `Sources/MacFanController/Services/AutoUpdateService.swift`, `Sources/MacFanController/Views/MenuBarPopupView.swift`, `Tests/MacFanControllerTests/FanControllerTests.swift`, `.gitignore`, `pack.sh`, `web/boost/index.html`, `web/app.js`, `AGENT_MEMORY.md`.
 ### 🔹 [2026-11-18T08:56:00+08:00] @Antigravity
 - **Summary**: Separated CoolMac into distinct Low Power Edition (`CoolMac.dmg`) and High Power Boost Edition (`CoolMac-Boost.dmg`), built dedicated `/boost` landing page and dual-edition download layout on the web, published the open-source repository `marco-crypto-debug/boost` as public on GitHub, uploaded release `v1.3.3` with DMGs to both repositories, and deployed live to Cloudflare Pages (`https://coolmac.pages.dev`).
 - **Architecture & Key Decisions**:
