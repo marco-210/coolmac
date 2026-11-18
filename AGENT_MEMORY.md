@@ -25,6 +25,18 @@
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-18T10:05:00+08:00] @Antigravity
+- **Summary**: Diagnosed and permanently resolved the menu bar icon popover bounce / instant-closure bug and restored native right-click context menu handling. Repacked and deployed both Low Power and Boost editions.
+- **Root Causes & Deep Fixes**:
+  1. **NSPopover Transient Focus Bounce (`StatusBarController.swift`)**:
+     - `showPopover()` called `NSApplication.shared.activate(ignoringOtherApps: true)` while running under `.accessory` activation policy. In macOS 14/15, requesting active status for an accessory app causes WindowServer focus thrashing and immediately sends a deactivation/resign-key event to `NSPopover(behavior: .transient)`, causing the popover to instantly dismiss within 50ms ("pop open and immediately close"). Removed forced activation and preserved native AppKit popover presentation.
+     - `popoverWillClose` notification was mistakenly calling `notifyPopoverShouldClose()`, which erroneously flagged subsequent button clicks as "closed recently" whenever the mouse hovered over the status item during any programmatic close. Confined outside-click detection strictly to `popoverShouldClose(_:)`.
+     - In `handleStatusBarClick`, replaced ambiguous timestamp checks with `wasClosedByThisClick = isClosingFromStatusItemClick || (lastCloseFromStatusButtonClickUptime > 0 && now - lastCloseFromStatusButtonClickUptime < 0.45)`, cleanly consuming the mouse-up event that follows an outside mouse-down dismissal without re-opening, while ensuring next user click always opens cleanly.
+  2. **Native Right-Click and Secondary Click Parity (`StatusBarController.swift`)**:
+     - `button.sendAction(on: [.leftMouseUp, .rightMouseUp])` failed because AppKit's `NSButton` does not dispatch `rightMouseUp` via target-action. Attached dedicated `NSClickGestureRecognizer(buttonMask: 0x2)` to `statusItem.button` to reliably trigger `handleSecondaryClick` and present the context menu on both right-click and two-finger secondary tap.
+  3. **Verification**:
+     - All 33 unit tests passed in 8.67s. Repacked with `./pack.sh` and deployed to Cloudflare Pages.
+
 ### 🔹 [2026-11-18T09:20:00+08:00] @Antigravity
 - **Summary**: Thorough code review and hardening of the Low Power vs High Power Boost edition separation. Fixed four critical issues: (1) `AutoUpdateService` hardcoded Low Power DMG and bundle ID, which would downgrade Boost users to Standard upon auto-update; (2) `CoolMac Boost.app` was accidentally staged and tracked in git due to missing `.gitignore` entries; (3) `web/boost/index.html` lacked mobile menu drawer, bilingual i18n switcher, checksum copy button, and script integration; (4) `pack.sh` unhandled remote failure when GitHub account was suspended. Verified with all 33 unit tests passing on both standard and boost targets and repacked with `./pack.sh`.
 - **Root Causes & Deep Fixes**:
