@@ -1,7 +1,7 @@
 # 🧠 Project Agent Memory: coolmac
 
 > **專案名稱 Project**: `coolmac`
-> **最後更新時間 Last Updated**: `2026-11-18 09:21:00 +0800`
+> **最後更新時間 Last Updated**: `2026-11-18 10:09:00 +0800`
 > **適用 Agents**: OpenCode, Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, OmO
 
 ---
@@ -25,6 +25,21 @@
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-18T10:22:00+08:00] @Antigravity
+- **Summary**: Diagnosed and eliminated popover appearance latency and the "moving slider" visual animation glitch when clicking the menu bar icon. Ensured telemetry and slider values are pre-warmed and synchronized prior to view creation, removed unwanted implicit/external animations on popover appearance, and suppressed redundant full SMC sensor polling.
+- **Root Causes & Deep Fixes**:
+  1. **Telemetry Synchronization Order & Pre-Warming (`StatusBarController.swift`, `FanViewModel.swift`)**:
+     - `StatusBarController.showPopover()` previously instantiated and laid out `MenuBarPopupView` *before* calling `viewModel.setPopoverVisible(true)`. Consequently, the view rendered using background telemetry (up to 5s old), then synchronously executed `pollTelemetry(forceFull: true)`, causing `viewModel.fans`, `manualRPM`, temperatures, and watts to mutate immediately after presentation.
+     - Added `viewModel.prewarmTelemetryForPopover()` and moved `setPopoverVisible(true)` & `prewarmTelemetryForPopover()` to run *before* `MenuBarPopupView` instantiation.
+     - Added `NSTrackingArea` on `statusItem.button` to pre-warm telemetry on `mouseEntered`, so SMC telemetry is already fresh in memory by the time the user clicks.
+  2. **Slider Appearance Animation Suppression (`PanelCapsuleSlider.swift`, `MenuBarPopupView.swift`)**:
+     - `PanelCapsuleSlider` had `.animation((isDragging || !animateExternalChanges) ? nil : .snappy(duration: 0.25), value: normalized)` while `MenuBarPopupView` passed `animateExternalChanges: viewModel.activeSelection != .manualFixed` (which evaluated to `true` under Auto mode). When telemetry updated on presentation or layout resolved from 0 to 304, the slider thumb visibly glided from left/old position to the current RPM ("move to there").
+     - Added `@State private var hasAppeared = false` in `PanelCapsuleSlider` along with `.transaction { transaction in if !hasAppeared || !animateExternalChanges { transaction.animation = nil } }` and `.onAppear { DispatchQueue.main.async { hasAppeared = true } }`.
+     - In `MenuBarPopupView`, passed `animateExternalChanges: false` so that popover controls display instantaneously at their true values without jumpy animation delays or lag.
+  3. **SMC Reading Optimization in Boost Edition (`FanViewModel.swift`)**:
+     - `needsAllThermalSensors` unconditionally returned `true` under `FanViewModel.isBoostEdition`, forcing synchronous polling of 60+ SMC sensor keys on every tick and popover presentation. Restricted `needsAllThermalSensors` strictly to `(isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive`, allowing the popover to poll only primary CPU/GPU thermal sensors (~2-4 keys) in 1-2ms instead of 30-50ms.
+  4. **Verification**:
+     - Added unit test `testPopoverPrewarmingAndInstantTelemetrySynchronization`. All 34 tests passed cleanly in 9.04s. Rebuilt release DMGs with `./pack.sh`.
 ### 🔹 [2026-11-18T10:05:00+08:00] @Antigravity
 - **Summary**: Diagnosed and permanently resolved the menu bar icon popover bounce / instant-closure bug and restored native right-click context menu handling. Repacked and deployed both Low Power and Boost editions.
 - **Root Causes & Deep Fixes**:

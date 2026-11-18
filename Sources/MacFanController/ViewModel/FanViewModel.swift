@@ -352,13 +352,27 @@ public final class FanViewModel: @unchecked Sendable {
         isPopoverVisible || isDashboardVisible
     }
 
+    private var lastTelemetryPollUptime: TimeInterval = 0
+
+    public func prewarmTelemetryForPopover() {
+        guard isTelemetryActive || isSimulatedMode else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastTelemetryPollUptime > 0.35 else { return }
+        lastTelemetryPollUptime = now
+        pollTelemetry(forceFull: true)
+    }
+
     public func setPopoverVisible(_ visible: Bool) {
         guard isPopoverVisible != visible else { return }
         isPopoverVisible = visible
         if !visible {
             isPopoverShowingBatteryDetails = false
-        } else if isTelemetryActive {
-            pollTelemetry(forceFull: true)
+        } else if isTelemetryActive || isSimulatedMode {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastTelemetryPollUptime > 0.35 {
+                lastTelemetryPollUptime = now
+                pollTelemetry(forceFull: true)
+            }
         }
         rescheduleTimerIfNeeded()
     }
@@ -546,10 +560,7 @@ public final class FanViewModel: @unchecked Sendable {
     }
 
     private var needsAllThermalSensors: Bool {
-        if FanViewModel.isBoostEdition {
-            return true
-        }
-        return (isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive
+        (isDashboardVisible && selectedDashboardSection == .sensors) || !isTelemetryActive
     }
 
     internal var desiredPollInterval: TimeInterval {
@@ -725,6 +736,7 @@ public final class FanViewModel: @unchecked Sendable {
     }
 
     public func pollTelemetry(forceFull: Bool = false) {
+        lastTelemetryPollUptime = ProcessInfo.processInfo.systemUptime
         if isTelemetryActive && !isAnyUIVisible && !forceFull && !isSimulatedMode {
             let needsBackgroundThermals = menuBarSettings.showCPUTemp
                 || menuBarSettings.showGPUTemp

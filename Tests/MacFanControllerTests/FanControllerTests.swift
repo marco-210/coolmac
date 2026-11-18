@@ -1345,4 +1345,87 @@ final class FanControllerTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertTrue(statusController.isPopoverShown, "Click on status item following desktop dismissal must open popover immediately")
     }
+
+    @MainActor
+    func testPopoverPrewarmingAndInstantTelemetrySynchronization() throws {
+        let suiteName = "com.coolmac.tests.prewarm.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+        FanSimulationService.shared.setSimulatedBatteryPercentage(77.0)
+        FanSimulationService.shared.setSimulatedBatteryTemperature(31.5)
+
+        // 1. Initial pre-warming synchronizes telemetry and slider values
+        vm.prewarmTelemetryForPopover()
+        XCTAssertFalse(vm.fans.isEmpty, "Fans must be populated after pre-warming")
+
+        if let firstFan = vm.fans.first {
+            let sliderVal = vm.sliderRPM(for: firstFan)
+            XCTAssertGreaterThanOrEqual(sliderVal, Double(firstFan.minRPM))
+            XCTAssertLessThanOrEqual(sliderVal, Double(firstFan.maxRPM))
+        }
+
+        // 2. StatusBarController integration and mouseEntered hover pre-warming
+        var openedDashboardSection: DashboardSection?
+        let statusController = StatusBarController(viewModel: vm) { section in
+            openedDashboardSection = section
+        }
+        defer {
+            _ = openedDashboardSection
+            statusController.invalidate()
+        }
+
+        guard let hoverEvent = NSEvent.enterExitEvent(
+            with: .mouseEntered,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 1,
+            trackingNumber: 1,
+            userData: nil
+        ) else {
+            XCTFail("Failed to create hover NSEvent")
+            return
+        }
+        statusController.mouseEntered(with: hoverEvent)
+        XCTAssertFalse(vm.fans.isEmpty)
+
+        // 3. showPopover() pre-warms before creating MenuBarPopupView
+        statusController.showPopover()
+        XCTAssertTrue(statusController.isPopoverShown)
+        XCTAssertTrue(vm.isPopoverVisible)
+
+        // Verify values are already synchronized
+        if let firstFan = vm.fans.first {
+            let sliderVal = vm.sliderRPM(for: firstFan)
+            XCTAssertGreaterThanOrEqual(sliderVal, Double(firstFan.minRPM))
+        }
+
+        // 4. PanelCapsuleSlider instantiation with animateExternalChanges: false
+        var testValue: Double = 2500.0
+        let binding = Binding<Double>(
+            get: { testValue },
+            set: { testValue = $0 }
+        )
+        let slider = PanelCapsuleSlider(
+            value: binding,
+            in: 0.0...6800.0,
+            detentValue: 2000.0,
+            leadingSymbol: "fanblades.fill",
+            tint: .teal,
+            animateExternalChanges: false
+        )
+        let hosting = NSHostingController(rootView: slider)
+        hosting.view.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(hosting.view.fittingSize.height, 0)
+
+        statusController.closePopover()
+        XCTAssertFalse(statusController.isPopoverShown)
+        XCTAssertFalse(vm.isPopoverVisible)
+    }
 }

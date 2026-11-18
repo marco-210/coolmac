@@ -15,6 +15,7 @@ public struct PanelCapsuleSlider: View {
     @State private var isDragging = false
     @State private var isHovered = false
     @State private var rawDragValue: Double? = nil
+    @State private var hasAppeared = false
 
     public init(
         value: Binding<Double>,
@@ -167,9 +168,19 @@ public struct PanelCapsuleSlider: View {
             .frame(width: totalWidth, height: trackHeight)
             .contentShape(Rectangle())
             .animation(
-                (isDragging || !animateExternalChanges) ? nil : .snappy(duration: 0.25),
+                (isDragging || !animateExternalChanges || !hasAppeared) ? nil : .snappy(duration: 0.25),
                 value: normalized
             )
+            .transaction { transaction in
+                if !hasAppeared || !animateExternalChanges {
+                    transaction.animation = nil
+                }
+            }
+            .onAppear {
+                DispatchQueue.main.async {
+                    hasAppeared = true
+                }
+            }
             .onHover { hovering in
                 isHovered = hovering
             }

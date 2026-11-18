@@ -451,7 +451,7 @@ public struct MenuBarPopupView: View {
                     detentValue: detentBound,
                     leadingSymbol: "fanblades.fill",
                     tint: .teal,
-                    animateExternalChanges: viewModel.activeSelection != .manualFixed
+                    animateExternalChanges: false
                 )
 
                 HStack(spacing: 0) {

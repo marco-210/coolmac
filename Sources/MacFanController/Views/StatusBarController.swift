@@ -147,6 +147,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var systemSleepObserver: NSObjectProtocol?
     private var systemWakeObserver: NSObjectProtocol?
     private var secondaryClickRecognizer: NSClickGestureRecognizer?
+    private var trackingArea: NSTrackingArea?
     private var isClosingFromStatusItemClick = false
     private var lastCloseFromStatusButtonClickUptime: TimeInterval = 0
     private var isScreenSleeping = false
@@ -186,6 +187,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             button.removeGestureRecognizer(gr)
             secondaryClickRecognizer = nil
         }
+        if let ta = trackingArea, let button = statusItem.button {
+            button.removeTrackingArea(ta)
+            trackingArea = nil
+        }
         popover.contentViewController = nil
         NSStatusBar.system.removeStatusItem(statusItem)
     }
@@ -204,6 +209,25 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         gr.buttonMask = 0x2
         button.addGestureRecognizer(gr)
         self.secondaryClickRecognizer = gr
+
+        let ta = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        button.addTrackingArea(ta)
+        self.trackingArea = ta
+    }
+
+    @objc public func mouseEntered(with event: NSEvent) {
+        if !isPopoverShown {
+            viewModel.prewarmTelemetryForPopover()
+        }
+    }
+
+    @objc public func mouseExited(with event: NSEvent) {
+        // No-op
     }
 
     @objc private func handleSecondaryClick(_ recognizer: NSClickGestureRecognizer) {
@@ -519,6 +543,13 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     public func showPopover() {
         guard let button = statusItem.button else { return }
 
+        isClosingFromStatusItemClick = false
+        lastCloseFromStatusButtonClickUptime = 0
+
+        // 1. Ensure telemetry and slider values are pre-warmed & synchronized BEFORE creating the popover view
+        viewModel.setPopoverVisible(true)
+        viewModel.prewarmTelemetryForPopover()
+
         let rootView = MenuBarPopupView(
             viewModel: viewModel,
             showsStandaloneBackground: false,
@@ -536,9 +567,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.contentSize = hosting.view.fittingSize
         popover.contentViewController = hosting
 
-        isClosingFromStatusItemClick = false
-        lastCloseFromStatusButtonClickUptime = 0
-        viewModel.setPopoverVisible(true)
         button.isHighlighted = true
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
 
