@@ -1,0 +1,1 @@
+Scan the full coolmac project for functional bugs, crashes, race conditions, memory/energy leaks, and scan the UI for layout, animation, accessibility, and visual glitches across native macOS and web surfaces.

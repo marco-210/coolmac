@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:coolmac}",
+            "name": "Debug MacFanController",
+            "target": "MacFanController",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MacFanController"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:coolmac}",
+            "name": "Release MacFanController",
+            "target": "MacFanController",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MacFanController"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:coolmac}",
+            "name": "Debug MacFanHelper",
+            "target": "MacFanHelper",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MacFanHelper"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:coolmac}",
+            "name": "Release MacFanHelper",
+            "target": "MacFanHelper",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MacFanHelper"
+        }
+    ]
+}

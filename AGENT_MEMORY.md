@@ -25,6 +25,20 @@
 
 ## 🕒 1. Episodic Action Timeline (以前的 Agent 做了些什麼)
 <!-- EPISODIC_LOG_START -->
+### 🔹 [2026-11-19T09:22:00+08:00] @OmO
+- **Summary**: Executed full codebase and UI diagnostic scan via `ulw-loop` covering Swift backend concurrency, memory & security boundaries, AppKit/SwiftUI view lifecycles, and web simulator/i18n assets. Verified all 34 Swift unit tests passing with zero data races. Identified 1 concrete frontend i18n defect in `web/app.js` and 2 minor UX enhancement opportunities.
+- **Key Findings & Evidence**:
+  1. **Web & Simulator i18n Defect (`web/app.js`, `web/index.html`)**:
+     - 21 translation keys (`dl.lowPowerBadge`, `cmp.spec`, `cmp.eco`, `cmp.r1Title` through `cmp.r7Sub`) present in `web/index.html` download & feature comparison tables are missing from `DICT['zh-Hant']` in `web/app.js`, causing those sections to remain English when users toggle to Traditional Chinese.
+  2. **Swift Concurrency, Memory & IPC Validation (All Green)**:
+     - All 34 unit tests executed in 14.9s with 0 failures (`swift test`).
+     - Decoupled `NSLock` instances in `SMCService` (`lock` vs `hidLock`) completely prevent recursive deadlocks.
+     - Pipe buffer output is drained before `process.waitUntilExit()` in `PrivilegedSMCWriter`, eliminating 64KB pipe deadlocks.
+     - `DashboardWindowController` cleans up SwiftUI hierarchies upon close and respects `NSWindow.didChangeOcclusionStateNotification`.
+  3. **Minor Native UX Opportunities**:
+     - `StatusBarController.mouseEntered` is currently a no-op, leaving `FanViewModel.prewarmTelemetryForPopover()` uncalled (though harmless due to 0.35s debounce guard in `setPopoverVisible`).
+     - Menu bar button tooltip remains static (`"CoolMac"`), which can be enriched with live telemetry (e.g., `"CoolMac · 2,150 RPM · 42°C"`).
+
 ### 🔹 [2026-11-18T10:22:00+08:00] @Antigravity
 - **Summary**: Diagnosed and eliminated popover appearance latency and the "moving slider" visual animation glitch when clicking the menu bar icon. Ensured telemetry and slider values are pre-warmed and synchronized prior to view creation, removed unwanted implicit/external animations on popover appearance, and suppressed redundant full SMC sensor polling.
 - **Root Causes & Deep Fixes**:
