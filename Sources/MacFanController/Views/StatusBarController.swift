@@ -197,9 +197,11 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func configureStatusButton() {
         guard let button = statusItem.button else { return }
+        button.wantsLayer = true
+        button.layer?.contentsGravity = .center
         button.target = self
         button.action = #selector(handleStatusBarClick(_:))
-        button.sendAction(on: [.leftMouseUp])
+        button.sendAction(on: [.leftMouseUp, .leftMouseDown])
         button.imageHugsTitle = true
         button.imageScaling = .scaleNone
         button.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
@@ -510,6 +512,24 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
+        let event = NSApplication.shared.currentEvent
+        if event?.type == .leftMouseDown {
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.15
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                sender.layer?.transform = CATransform3DMakeScale(0.9, 0.9, 1.0)
+            })
+            return
+        }
+        
+        if event?.type == .leftMouseUp {
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.2
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.175, 0.885, 0.32, 1.275)
+                sender.layer?.transform = CATransform3DIdentity
+            })
+        }
+
         if let event = NSApplication.shared.currentEvent,
             event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {
             closePopover()

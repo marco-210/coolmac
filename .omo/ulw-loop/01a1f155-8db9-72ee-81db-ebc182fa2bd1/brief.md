@@ -1,1 +1,1 @@
-Scan the full coolmac project for functional bugs, crashes, race conditions, memory/energy leaks, and scan the UI for layout, animation, accessibility, and visual glitches across native macOS and web surfaces.
+Add tactile animation when the menu bar icon is clicked (subtle icon press/spring bounce and responsive popover entrance) and optimize power usage across background polling, IOKit registry queries, and menu bar icon rendering.

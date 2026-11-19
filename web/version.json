@@ -1,14 +1,14 @@
 {
   "version": "1.3.3",
   "build": 12,
-  "publishedAt": "2026-11-19T01:23:51Z",
+  "publishedAt": "2026-11-19T01:31:22Z",
   "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
-  "sha256": "7cd21e1d7c7324d3e0ccc108e0d886d3813fdedbdb6c6347d8b47436672474a7",
+  "sha256": "26df7ec7d2cc8d1ffad20f2c5ff5806355f2a76ccef5f1a44e4b803a22891bd5",
   "editions": {
     "lowPower": {
       "name": "CoolMac (Low Power)",
       "downloadURL": "https://coolmac.pages.dev/CoolMac.dmg",
-      "sha256": "7cd21e1d7c7324d3e0ccc108e0d886d3813fdedbdb6c6347d8b47436672474a7",
+      "sha256": "26df7ec7d2cc8d1ffad20f2c5ff5806355f2a76ccef5f1a44e4b803a22891bd5",
       "pollingInterval": "5.0s",
       "description": "Optimized for battery life and whisper-quiet operation with adaptive 5.0s background polling."
     }
