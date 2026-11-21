@@ -1524,6 +1524,33 @@ final class FanControllerTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         let afterScreenParamTransform = button.layer?.transform ?? CATransform3DIdentity
         XCTAssertTrue(CATransform3DIsIdentity(afterScreenParamTransform), "Layer transform must remain identity after screen parameter change")
+
+        // 6. Test popover presentation and dismissal maintains transform identity and font locking
+        statusController.showPopover()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(CATransform3DIsIdentity(button.layer?.transform ?? CATransform3DIdentity), "Transform must remain identity while popover is shown")
+
+        statusController.closePopover()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(CATransform3DIsIdentity(button.layer?.transform ?? CATransform3DIdentity), "Transform must remain identity after popover is closed")
+
+        // 7. Test rapid alternating telemetry values (e.g. 34W vs 30W) maintains rock-solid font metrics
+        var alternatingSettings = vm.menuBarSettings
+        alternatingSettings.showPercentage = true
+        alternatingSettings.showPowerWatts = true
+        alternatingSettings.showBatteryPercent = true
+        vm.updateMenuBarSettings(alternatingSettings)
+
+        for watts in [34.0, 30.0, 34.0, 30.0] {
+            vm.powerTelemetry.systemWatts = watts
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+
+            let currentAttr = button.attributedTitle
+            XCTAssertGreaterThan(currentAttr.length, 0)
+            let f = currentAttr.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+            XCTAssertEqual(f?.pointSize ?? 0, 12.5, accuracy: 0.01)
+            XCTAssertTrue(CATransform3DIsIdentity(button.layer?.transform ?? CATransform3DIdentity))
+        }
     }
 
     @MainActor

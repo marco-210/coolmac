@@ -706,6 +706,11 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     public func showPopover() {
         guard let button = statusItem.button else { return }
 
+        if let layer = button.layer {
+            layer.removeAllAnimations()
+            layer.transform = CATransform3DIdentity
+        }
+
         if let state = lastPresentedState, state.showIcon, state.iconStyle == .fanBlades {
             updateFanSpinTimer(degreesPerSecond: Double(state.classicFanDegreesPerSecond))
         }
@@ -737,6 +742,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     public func closePopover() {
+        if let layer = statusItem.button?.layer {
+            layer.removeAllAnimations()
+            layer.transform = CATransform3DIdentity
+        }
         guard isPopoverShown else {
             statusItem.button?.isHighlighted = false
             viewModel.setPopoverVisible(false)
@@ -775,6 +784,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     public func popoverDidClose(_ notification: Notification) {
+        if let layer = statusItem.button?.layer {
+            layer.removeAllAnimations()
+            layer.transform = CATransform3DIdentity
+        }
         statusItem.button?.isHighlighted = false
         viewModel.setPopoverVisible(false)
         popover.contentViewController = nil

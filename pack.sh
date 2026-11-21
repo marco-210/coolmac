@@ -20,6 +20,11 @@ if pgrep -x "CoolMac" >/dev/null 2>&1 || pgrep -x "MacFanController" >/dev/null 
   pkill -x "CoolMac" 2>/dev/null || true
   pkill -x "MacFanController" 2>/dev/null || true
   sleep 0.5
+  if pgrep -x "CoolMac" >/dev/null 2>&1 || pgrep -x "MacFanController" >/dev/null 2>&1; then
+    pkill -9 -x "CoolMac" 2>/dev/null || true
+    pkill -9 -x "MacFanController" 2>/dev/null || true
+    sleep 0.2
+  fi
 fi
 swift build -c release
 BIN_DIR="$(swift build -c release --show-bin-path)"
