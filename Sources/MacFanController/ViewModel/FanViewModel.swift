@@ -556,7 +556,7 @@ public final class FanViewModel: @unchecked Sendable {
         if isAnyUIVisible {
             return 2.0
         }
-        return 15.0 // Increase background poll interval to 15s
+        return 5.0
     }
 
     private func rescheduleTimerIfNeeded() {

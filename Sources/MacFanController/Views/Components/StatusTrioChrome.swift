@@ -609,6 +609,7 @@ public struct MenuBarLivePreviewCard: View {
                             .monospacedDigit()
                             .foregroundStyle(fgPrimary)
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .padding(.horizontal, 9)

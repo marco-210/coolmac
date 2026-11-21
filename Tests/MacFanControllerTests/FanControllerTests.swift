@@ -1342,6 +1342,89 @@ final class FanControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testStatusBarItemConsistentTypographyAndNoScaleDistortion() throws {
+        let suiteName = "com.coolmac.tests.statusbar.typography.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+
+        let vm = FanViewModel(autoStartTelemetry: false, presetManager: FanPresetManager(userDefaults: isolatedDefaults))
+        defer { vm.stopTelemetry() }
+        vm.isSimulatedMode = true
+
+        let statusController = StatusBarController(viewModel: vm) { _ in }
+        defer { statusController.invalidate() }
+
+        guard let button = statusController.statusItemButton else {
+            XCTFail("Status button must exist")
+            return
+        }
+
+        // 1. Verify compression resistance and hugging priorities prevent menu bar squeezing
+        XCTAssertEqual(
+            button.contentCompressionResistancePriority(for: .horizontal),
+            .required,
+            "Status bar button must have .required horizontal compression resistance to prevent text truncation/tightening"
+        )
+        XCTAssertEqual(
+            button.contentHuggingPriority(for: .horizontal),
+            .required,
+            "Status bar button must have .required horizontal hugging priority"
+        )
+
+        // 2. Verify button layer transform is identity (never scaled down to 0.9)
+        let initialTransform = button.layer?.transform ?? CATransform3DIdentity
+        XCTAssertTrue(CATransform3DIsIdentity(initialTransform), "Initial layer transform must be identity")
+
+        // 3. Test clicking does not scale down the button layer
+        button.performClick(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let afterClickTransform = button.layer?.transform ?? CATransform3DIdentity
+        XCTAssertTrue(CATransform3DIsIdentity(afterClickTransform), "Layer transform must remain identity after click (no 0.9x shrinking)")
+
+        // 4. Verify typography across various label configurations
+        let testLabels = [
+            "37%",
+            "37% • 40W",
+            "37% • 40W • 100%",
+            "100% • 4,500 RPM • 65°C • GPU 62°C • 40W • 100%"
+        ]
+
+        for label in testLabels {
+            // Update settings to trigger presentation update
+            var s = vm.menuBarSettings
+            s.showIcon = true
+            s.showPercentage = true
+            s.showPowerWatts = true
+            s.showBatteryPercent = true
+            vm.updateMenuBarSettings(s)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+            // Verify attributedTitle attributes
+            let attrTitle = button.attributedTitle
+            XCTAssertGreaterThan(attrTitle.length, 0, "Attributed title should not be empty")
+
+            var effectiveRange = NSRange(location: 0, length: 0)
+            let font = attrTitle.attribute(.font, at: 0, effectiveRange: &effectiveRange) as? NSFont
+            XCTAssertNotNil(font, "Font must be present in attributed title")
+            XCTAssertEqual(font?.pointSize ?? 0, 12.5, accuracy: 0.01, "Font size must remain consistently 12.5pt for: \(label)")
+
+            let paragraphStyle = attrTitle.attribute(.paragraphStyle, at: 0, effectiveRange: &effectiveRange) as? NSParagraphStyle
+            XCTAssertNotNil(paragraphStyle, "Paragraph style must be present in attributed title")
+            XCTAssertFalse(
+                paragraphStyle?.allowsDefaultTighteningForTruncation ?? true,
+                "Tightening for truncation must be disabled to prevent glyph squishing"
+            )
+
+            // Verify button font property matches
+            XCTAssertEqual(button.font?.pointSize ?? 0, 12.5, accuracy: 0.01)
+
+            // Verify layer transform is still identity
+            let transform = button.layer?.transform ?? CATransform3DIdentity
+            XCTAssertTrue(CATransform3DIsIdentity(transform), "Layer transform must remain identity for label: \(label)")
+        }
+    }
+
+    @MainActor
     func testPopoverPrewarmingAndInstantTelemetrySynchronization() throws {
         let suiteName = "com.coolmac.tests.prewarm.\(UUID().uuidString)"
         let isolatedDefaults = UserDefaults(suiteName: suiteName)!

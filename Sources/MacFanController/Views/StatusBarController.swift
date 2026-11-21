@@ -195,17 +195,23 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 
+    private static let menuBarFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+
     private func configureStatusButton() {
         guard let button = statusItem.button else { return }
         button.wantsLayer = true
         button.layer?.contentsGravity = .center
+        button.layer?.transform = CATransform3DIdentity
         button.target = self
         button.action = #selector(handleStatusBarClick(_:))
-        button.sendAction(on: [.leftMouseUp, .leftMouseDown])
+        button.sendAction(on: [.leftMouseUp])
         button.imageHugsTitle = true
         button.imageScaling = .scaleNone
-        button.font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+        button.font = Self.menuBarFont
         button.toolTip = "CoolMac"
+
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .horizontal)
 
         let gr = NSClickGestureRecognizer(target: self, action: #selector(handleSecondaryClick(_:)))
         gr.buttonMask = 0x2
@@ -297,6 +303,33 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         applyButtonStateIfChanged(state)
     }
 
+    private func updateButtonTitle(text: String, hasIcon: Bool) {
+        guard let button = statusItem.button else { return }
+        if text.isEmpty {
+            button.attributedTitle = NSAttributedString()
+            button.title = ""
+            button.imagePosition = hasIcon ? .imageOnly : .noImage
+            return
+        }
+
+        let fullText = hasIcon ? " " + text : text
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .natural
+        paragraphStyle.lineBreakMode = .byClipping
+        paragraphStyle.allowsDefaultTighteningForTruncation = false
+
+        let attrTitle = NSAttributedString(
+            string: fullText,
+            attributes: [
+                .font: Self.menuBarFont,
+                .paragraphStyle: paragraphStyle
+            ]
+        )
+        button.attributedTitle = attrTitle
+        button.font = Self.menuBarFont
+        button.imagePosition = hasIcon ? .imageLeading : .noImage
+    }
+
     private func applyButtonStateIfChanged(_ state: MenuBarButtonPresentationState) {
         guard state != lastPresentedState, let button = statusItem.button else { return }
         lastPresentedState = state
@@ -319,19 +352,15 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             }
 
             button.image = iconImage
-            if state.labelText.isEmpty {
-                button.title = ""
-                button.imagePosition = .imageOnly
-            } else {
-                button.title = " " + state.labelText
-                button.imagePosition = .imageLeading
-            }
+            updateButtonTitle(text: state.labelText, hasIcon: true)
         } else {
             stopFanSpinTimer()
             button.image = nil
-            button.imagePosition = .noImage
-            button.title = state.labelText.isEmpty ? "Fan" : state.labelText
+            let text = state.labelText.isEmpty ? "Fan" : state.labelText
+            updateButtonTitle(text: text, hasIcon: false)
         }
+
+        button.layer?.transform = CATransform3DIdentity
 
         if isPopoverShown {
             button.isHighlighted = true
@@ -512,23 +541,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
-        let event = NSApplication.shared.currentEvent
-        if event?.type == .leftMouseDown {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.15
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                sender.layer?.transform = CATransform3DMakeScale(0.9, 0.9, 1.0)
-            })
-            return
-        }
-        
-        if event?.type == .leftMouseUp {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.2
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.175, 0.885, 0.32, 1.275)
-                sender.layer?.transform = CATransform3DIdentity
-            })
-        }
+        sender.layer?.transform = CATransform3DIdentity
 
         if let event = NSApplication.shared.currentEvent,
             event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {
