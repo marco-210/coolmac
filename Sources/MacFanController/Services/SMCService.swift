@@ -227,6 +227,8 @@ public final class SMCService: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
+        cachedFanCount = nil
+
         if isOpen && connection != 0 {
             IOServiceClose(connection)
             connection = 0
@@ -511,9 +513,22 @@ public final class SMCService: @unchecked Sendable {
         }
     }
 
+    private var cachedFanCount: Int?
+
     public func readFanCount() -> Int {
+        lock.lock()
+        let cached = cachedFanCount
+        lock.unlock()
+        if let cached { return cached }
+
         if let count = try? readNumber(key: "FNum"), count.isFinite {
-            return max(0, min(16, Int(count)))
+            let res = max(0, min(16, Int(count)))
+            if res > 0 {
+                lock.lock()
+                cachedFanCount = res
+                lock.unlock()
+            }
+            return res
         }
         return 0
     }

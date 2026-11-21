@@ -164,8 +164,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var currentSpinAngle: Double = 0
     private var lastSpinTickTime: TimeInterval = 0
     private var lastRenderedSpinBucket: Int = 0
-    private var lastFanSpeedChangeUptime: TimeInterval = 0
-    private var lastKnownDegreesPerSecond: Double = 0
 
     public init(
         viewModel: FanViewModel,
@@ -175,7 +173,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         self.onOpenDashboard = onOpenDashboard
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.popover = NSPopover()
-        self.lastFanSpeedChangeUptime = ProcessInfo.processInfo.systemUptime
         super.init()
 
         popover.behavior = .transient
@@ -244,7 +241,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     @objc public func mouseEntered(with event: NSEvent) {
         isMouseHovered = true
-        lastFanSpeedChangeUptime = ProcessInfo.processInfo.systemUptime
         if let state = lastPresentedState, state.showIcon, state.iconStyle == .fanBlades {
             updateFanSpinTimer(degreesPerSecond: Double(state.classicFanDegreesPerSecond))
         }
@@ -252,6 +248,9 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     @objc public func mouseExited(with event: NSEvent) {
         isMouseHovered = false
+        if !isPopoverShown && !viewModel.isAnyUIVisible {
+            stopFanSpinTimer()
+        }
     }
 
     @objc private func handleSecondaryClick(_ recognizer: NSClickGestureRecognizer) {
@@ -316,7 +315,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
                 backingScaleFactor: currentScale
             )
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 self?.observeAndRenderMenuBarButton()
             }
         }
@@ -397,7 +396,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self = self else { return }
                 self.isScreenSleeping = true
                 self.stopFanSpinTimer()
@@ -409,7 +408,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self = self else { return }
                 self.isScreenSleeping = false
                 self.observeAndRenderMenuBarButton()
@@ -421,7 +420,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self = self else { return }
                 self.isScreenSleeping = true
                 self.stopFanSpinTimer()
@@ -433,7 +432,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self = self else { return }
                 self.isScreenSleeping = false
                 self.observeAndRenderMenuBarButton()
@@ -466,7 +465,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self = self, self.isObserving else { return }
                 self.observeAndRenderMenuBarButton()
             }
@@ -478,7 +477,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
                 object: win,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     guard let self = self, self.isObserving else { return }
                     self.observeAndRenderMenuBarButton()
                 }
@@ -489,7 +488,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
                 object: win,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     guard let self = self, self.isObserving else { return }
                     let isVisible = win.isVisible && win.occlusionState.contains(.visible)
                     if !isVisible {
@@ -527,20 +526,14 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             return
         }
         let safeDegrees = max(0.0, degreesPerSecond)
-        if abs(safeDegrees - lastKnownDegreesPerSecond) >= 5.0 {
-            lastKnownDegreesPerSecond = safeDegrees
-            lastFanSpeedChangeUptime = ProcessInfo.processInfo.systemUptime
-        }
         currentSpinDegreesPerSecond = safeDegrees
         guard currentSpinDegreesPerSecond > 0.0 else {
             stopFanSpinTimer()
             return
         }
 
-        let now = ProcessInfo.processInfo.systemUptime
         let isUserActive = isPopoverShown || isMouseHovered || viewModel.isAnyUIVisible
-        let isSpeedFresh = (now - lastFanSpeedChangeUptime) < 10.0
-        guard isUserActive || isSpeedFresh else {
+        guard isUserActive else {
             stopFanSpinTimer()
             return
         }
@@ -552,7 +545,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
         fanSpinTimer?.invalidate()
         fanSpinInterval = targetInterval
-        lastSpinTickTime = now
+        lastSpinTickTime = ProcessInfo.processInfo.systemUptime
 
         let timer = Timer(timeInterval: targetInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -586,14 +579,13 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             return
         }
 
-        let now = ProcessInfo.processInfo.systemUptime
         let isUserActive = isPopoverShown || isMouseHovered || viewModel.isAnyUIVisible
-        let isSpeedFresh = (now - lastFanSpeedChangeUptime) < 10.0
-        guard isUserActive || isSpeedFresh else {
+        guard isUserActive else {
             stopFanSpinTimer()
             return
         }
 
+        let now = ProcessInfo.processInfo.systemUptime
         let dt = min(0.25, max(0.0, now - lastSpinTickTime))
         lastSpinTickTime = now
         currentSpinAngle = (currentSpinAngle + dt * currentSpinDegreesPerSecond).truncatingRemainder(dividingBy: 360.0)
@@ -651,7 +643,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
-        lastFanSpeedChangeUptime = ProcessInfo.processInfo.systemUptime
         if let layer = sender.layer {
             layer.transform = CATransform3DIdentity
         }
@@ -686,7 +677,6 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     public func showPopover() {
         guard let button = statusItem.button else { return }
 
-        lastFanSpeedChangeUptime = ProcessInfo.processInfo.systemUptime
         if let state = lastPresentedState, state.showIcon, state.iconStyle == .fanBlades {
             updateFanSpinTimer(degreesPerSecond: Double(state.classicFanDegreesPerSecond))
         }
@@ -721,12 +711,18 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         guard isPopoverShown else {
             statusItem.button?.isHighlighted = false
             viewModel.setPopoverVisible(false)
+            if !isMouseHovered && !viewModel.isAnyUIVisible {
+                stopFanSpinTimer()
+            }
             return
         }
         statusItem.button?.isHighlighted = false
         viewModel.setPopoverVisible(false)
         popover.close()
         popover.contentViewController = nil
+        if !isMouseHovered && !viewModel.isAnyUIVisible {
+            stopFanSpinTimer()
+        }
     }
 
     @discardableResult
@@ -753,6 +749,9 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         statusItem.button?.isHighlighted = false
         viewModel.setPopoverVisible(false)
         popover.contentViewController = nil
+        if !isMouseHovered && !viewModel.isAnyUIVisible {
+            stopFanSpinTimer()
+        }
     }
 
     private func presentContextMenu(from button: NSStatusBarButton) {
