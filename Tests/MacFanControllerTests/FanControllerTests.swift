@@ -1497,6 +1497,18 @@ final class FanControllerTests: XCTestCase {
 
                 XCTAssertEqual(button.font?.pointSize ?? 0, 12.5, accuracy: 0.01)
                 XCTAssertEqual(button.lineBreakMode, .byClipping)
+
+                if let cell = button.cell as? NSButtonCell {
+                    XCTAssertFalse(cell.wraps, "Cell must not wrap for \(tc.name)")
+                    XCTAssertTrue(cell.isScrollable, "Cell must be single-line scrollable for \(tc.name)")
+                    XCTAssertEqual(cell.lineBreakMode, .byClipping, "Cell lineBreakMode must be .byClipping for \(tc.name)")
+                    XCTAssertEqual(cell.font?.pointSize ?? 0, 12.5, accuracy: 0.01, "Cell font size must be 12.5 for \(tc.name)")
+                }
+
+                let baselineOffset = attrTitle.attribute(.baselineOffset, at: 0, effectiveRange: &effectiveRange) as? CGFloat ?? 0
+                XCTAssertEqual(baselineOffset, 0, accuracy: 0.01, "Baseline offset must remain zero for \(tc.name)")
+                XCTAssertEqual(paragraphStyle?.minimumLineHeight ?? 0, 12.5, accuracy: 0.01, "Minimum line height must be 12.5 for \(tc.name)")
+                XCTAssertEqual(paragraphStyle?.maximumLineHeight ?? 0, 12.5, accuracy: 0.01, "Maximum line height must be 12.5 for \(tc.name)")
             } else {
                 XCTAssertEqual(button.attributedTitle.length, 0, "Attributed title must be empty for \(tc.name)")
                 XCTAssertEqual(button.title, "", "Plain title must be empty for \(tc.name)")

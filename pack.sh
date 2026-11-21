@@ -13,6 +13,14 @@ echo " Building CoolMac v${VERSION} (Build ${BUILD})"
 echo "=================================================="
 
 echo "=== 1. Building CoolMac Standard (Low Power Release) ==="
+WAS_RUNNING=0
+if pgrep -x "CoolMac" >/dev/null 2>&1 || pgrep -x "MacFanController" >/dev/null 2>&1; then
+  WAS_RUNNING=1
+  echo "=== Terminating stale running instance for clean package update ==="
+  pkill -x "CoolMac" 2>/dev/null || true
+  pkill -x "MacFanController" 2>/dev/null || true
+  sleep 0.5
+fi
 swift build -c release
 BIN_DIR="$(swift build -c release --show-bin-path)"
 
@@ -139,6 +147,11 @@ if [ "${SKIP_GITHUB_SYNC:-0}" != "1" ]; then
 
 
   fi
+fi
+
+if [ "$WAS_RUNNING" = "1" ]; then
+  echo "=== Relaunching freshly packaged CoolMac ==="
+  open CoolMac.app
 fi
 
 echo "=== All Packaging and Deployment Pipelines Finished Successfully ==="

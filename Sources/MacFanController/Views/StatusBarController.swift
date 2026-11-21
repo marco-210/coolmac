@@ -206,8 +206,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func configureStatusButton() {
         guard let button = statusItem.button else { return }
+        statusItem.length = NSStatusItem.variableLength
         button.wantsLayer = false
         if let layer = button.layer {
+            layer.removeAllAnimations()
             layer.transform = CATransform3DIdentity
         }
         button.target = self
@@ -218,6 +220,14 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         button.lineBreakMode = .byClipping
         button.font = Self.menuBarFont
         button.toolTip = "CoolMac"
+
+        if let cell = button.cell as? NSButtonCell {
+            cell.wraps = false
+            cell.isScrollable = true
+            cell.lineBreakMode = .byClipping
+            cell.truncatesLastVisibleLine = false
+            cell.font = Self.menuBarFont
+        }
 
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -325,11 +335,14 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func updateButtonTitle(text: String, hasIcon: Bool) {
         guard let button = statusItem.button else { return }
+        statusItem.length = NSStatusItem.variableLength
         button.lineBreakMode = .byClipping
         if text.isEmpty {
             button.attributedTitle = NSAttributedString()
             button.title = ""
             button.imagePosition = hasIcon ? .imageOnly : .noImage
+            button.needsLayout = true
+            button.needsDisplay = true
             return
         }
 
@@ -338,17 +351,31 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         paragraphStyle.alignment = .natural
         paragraphStyle.lineBreakMode = .byClipping
         paragraphStyle.allowsDefaultTighteningForTruncation = false
+        paragraphStyle.minimumLineHeight = Self.menuBarFont.pointSize
+        paragraphStyle.maximumLineHeight = Self.menuBarFont.pointSize
+        paragraphStyle.lineSpacing = 0
+        paragraphStyle.paragraphSpacing = 0
 
         let attrTitle = NSAttributedString(
             string: fullText,
             attributes: [
                 .font: Self.menuBarFont,
-                .paragraphStyle: paragraphStyle
+                .paragraphStyle: paragraphStyle,
+                .baselineOffset: 0
             ]
         )
         button.attributedTitle = attrTitle
         button.font = Self.menuBarFont
+        if let cell = button.cell as? NSButtonCell {
+            cell.wraps = false
+            cell.isScrollable = true
+            cell.lineBreakMode = .byClipping
+            cell.truncatesLastVisibleLine = false
+            cell.font = Self.menuBarFont
+        }
         button.imagePosition = hasIcon ? .imageLeading : .noImage
+        button.needsLayout = true
+        button.needsDisplay = true
     }
 
     private func applyButtonStateIfChanged(_ state: MenuBarButtonPresentationState) {
@@ -382,6 +409,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         }
 
         if let layer = button.layer {
+            layer.removeAllAnimations()
             layer.transform = CATransform3DIdentity
         }
 
@@ -644,6 +672,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
         if let layer = sender.layer {
+            layer.removeAllAnimations()
             layer.transform = CATransform3DIdentity
         }
 
