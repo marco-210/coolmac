@@ -128,6 +128,7 @@ public final class FanViewModel: @unchecked Sendable {
 
     deinit {
         stopTelemetry()
+        powerService.stopPowerSourceMonitoring()
         if let observer = terminationObserver {
             NotificationCenter.default.removeObserver(observer)
             terminationObserver = nil
@@ -568,7 +569,7 @@ public final class FanViewModel: @unchecked Sendable {
         let newTimer = Timer(timeInterval: targetInterval, repeats: true) { [weak self] _ in
             self?.telemetryTick()
         }
-        newTimer.tolerance = min(2.0, targetInterval * 0.25)
+        newTimer.tolerance = isAnyUIVisible ? min(0.5, targetInterval * 0.25) : min(2.5, targetInterval * 0.5)
         RunLoop.main.add(newTimer, forMode: .common)
         timer = newTimer
     }
@@ -724,9 +725,12 @@ public final class FanViewModel: @unchecked Sendable {
     public func pollTelemetry(forceFull: Bool = false) {
         lastTelemetryPollUptime = ProcessInfo.processInfo.systemUptime
         if isTelemetryActive && !isAnyUIVisible && !forceFull && !isSimulatedMode {
-            // ALWAYS read primary thermals and power for background freshness
-            let needsBackgroundThermals = true 
-            let needsMenuWatts = true 
+            let needsBackgroundThermals = menuBarSettings.showCPUTemp
+                || menuBarSettings.showGPUTemp
+                || activeSelection != .builtin(.auto)
+                || isSafetyTripped
+            let needsMenuWatts = menuBarSettings.showPowerWatts
+                || (menuBarSettings.showIcon && menuBarSettings.iconStyle == .trioRing && menuBarSettings.trioCenterSlot == .powerWatts)
 
             let snapshot = smc.readSnapshot(
                 includeThermalSensors: needsBackgroundThermals,
@@ -736,19 +740,43 @@ public final class FanViewModel: @unchecked Sendable {
 
             self.latestSnapshot = snapshot
             self.latestSnapshotIsSimulated = false
-            if self.fans != snapshot.fans {
+
+            // Update fans only if there is a meaningful state change to avoid unneeded UI / observation wakeups
+            let fansChanged: Bool = {
+                guard self.fans.count == snapshot.fans.count else { return true }
+                for (f1, f2) in zip(self.fans, snapshot.fans) {
+                    if f1.id != f2.id || f1.mode != f2.mode || f1.isForced != f2.isForced { return true }
+                    if abs(f1.targetRPM - f2.targetRPM) >= 1.0 { return true }
+                    if abs(f1.currentRPM - f2.currentRPM) >= 15.0 { return true }
+                }
+                return false
+            }()
+            if fansChanged {
                 self.fans = snapshot.fans
             }
+
             if needsBackgroundThermals {
-                self.cpuTemperature = snapshot.cpuTemperature
-                self.gpuTemperature = snapshot.gpuTemperature
-                self.aneTemperature = snapshot.aneTemperature
+                let cpuDiff = abs(self.cpuTemperature - snapshot.cpuTemperature)
+                let gpuDiff = abs(self.gpuTemperature - snapshot.gpuTemperature)
+                let aneDiff = abs(self.aneTemperature - snapshot.aneTemperature)
+                if cpuDiff >= 0.5 {
+                    self.cpuTemperature = snapshot.cpuTemperature
+                }
+                if gpuDiff >= 0.5 {
+                    self.gpuTemperature = snapshot.gpuTemperature
+                }
+                if aneDiff >= 0.5 {
+                    self.aneTemperature = snapshot.aneTemperature
+                }
             }
+
             if self.batteryState != light.battery {
                 self.batteryState = light.battery
             }
-            if needsMenuWatts, self.powerTelemetry.systemWatts != light.systemWatts {
-                self.powerTelemetry.systemWatts = light.systemWatts
+            if needsMenuWatts, let newWatts = light.systemWatts {
+                if abs((self.powerTelemetry.systemWatts ?? 0.0) - newWatts) >= 0.3 {
+                    self.powerTelemetry.systemWatts = newWatts
+                }
             }
 
             applyPowerSourceAutomationIfNeeded(isConnectedToPower: light.battery.isConnectedToPower)
@@ -835,9 +863,10 @@ public final class FanViewModel: @unchecked Sendable {
             if activeSelection == .manualFixed {
                 if let existing = manualRPM[fan.id], existing.isFinite {
                     if existing <= 1.0 {
-                        manualRPM[fan.id] = 0.0
+                        if manualRPM[fan.id] != 0.0 { manualRPM[fan.id] = 0.0 }
                     } else {
-                        manualRPM[fan.id] = max(fan.minRPM, min(existing, fan.maxRPM))
+                        let clamped = max(fan.minRPM, min(existing, fan.maxRPM))
+                        if manualRPM[fan.id] != clamped { manualRPM[fan.id] = clamped }
                     }
                 } else {
                     manualRPM[fan.id] = max(fan.minRPM, min(fan.currentRPM, fan.maxRPM))
@@ -849,10 +878,15 @@ public final class FanViewModel: @unchecked Sendable {
                     selection: activeSelection
                 )
                 if eval.mode == .manual && eval.targetRPM <= 1.0 {
-                    manualRPM[fan.id] = 0.0
+                    if manualRPM[fan.id] != 0.0 { manualRPM[fan.id] = 0.0 }
                 } else {
                     let syncedVal = (eval.mode == .auto) ? fan.currentRPM : eval.targetRPM
-                    manualRPM[fan.id] = max(fan.minRPM, min(syncedVal, fan.maxRPM))
+                    let clamped = max(fan.minRPM, min(syncedVal, fan.maxRPM))
+                    let existing = manualRPM[fan.id] ?? -1
+                    let threshold: Float = isAnyUIVisible ? 1.0 : 25.0
+                    if abs(existing - clamped) >= threshold {
+                        manualRPM[fan.id] = clamped
+                    }
                 }
             }
         }
@@ -1063,10 +1097,15 @@ public final class FanViewModel: @unchecked Sendable {
             }
             if activeSelection != .manualFixed {
                 if evaluation.mode == .manual && clampedTarget <= 1.0 {
-                    manualRPM[fan.id] = 0.0
+                    if manualRPM[fan.id] != 0.0 { manualRPM[fan.id] = 0.0 }
                 } else {
                     let syncedVal = (evaluation.mode == .auto) ? fan.currentRPM : clampedTarget
-                    manualRPM[fan.id] = max(fan.minRPM, min(syncedVal, fan.maxRPM))
+                    let clamped = max(fan.minRPM, min(syncedVal, fan.maxRPM))
+                    let existing = manualRPM[fan.id] ?? -1
+                    let threshold: Float = isAnyUIVisible ? 1.0 : 25.0
+                    if abs(existing - clamped) >= threshold {
+                        manualRPM[fan.id] = clamped
+                    }
                 }
             }
 

@@ -381,6 +381,16 @@ public final class PowerBatteryService: @unchecked Sendable {
         }
     }
 
+    public func stopPowerSourceMonitoring() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let source = powerSourceRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            powerSourceRunLoopSource = nil
+            powerSourceChangeHandler = nil
+        }
+    }
+
     private func notifyPowerSourceChanged() {
         lock.lock()
         let handler = powerSourceChangeHandler

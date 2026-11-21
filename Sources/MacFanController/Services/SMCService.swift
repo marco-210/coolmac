@@ -659,26 +659,29 @@ public final class SMCService: @unchecked Sendable {
         }
         hidLock.unlock()
 
-        let smcKeys = [
-            ("Tp09", "CPU P-Core Temp", SensorCategory.cpu),
-            ("Tp0T", "CPU E-Core Temp", SensorCategory.cpu),
-            ("Tc0c", "CPU Core Cluster", SensorCategory.cpu),
-            ("TC0P", "CPU Proximity", SensorCategory.cpu),
-            ("TG0P", "GPU Proximity", SensorCategory.gpu),
-            ("Tm0P", "Memory Proximity", SensorCategory.system)
-        ]
+        // On Apple Silicon (where HID sensors are available), skip redundant legacy Intel SMC keys
+        if results.isEmpty {
+            let smcKeys = [
+                ("Tp09", "CPU P-Core Temp", SensorCategory.cpu),
+                ("Tp0T", "CPU E-Core Temp", SensorCategory.cpu),
+                ("Tc0c", "CPU Core Cluster", SensorCategory.cpu),
+                ("TC0P", "CPU Proximity", SensorCategory.cpu),
+                ("TG0P", "GPU Proximity", SensorCategory.gpu),
+                ("Tm0P", "Memory Proximity", SensorCategory.system)
+            ]
 
-        for (key, label, cat) in smcKeys {
-            if onlyPrimaryCategories && cat == .system {
-                continue
-            }
-            if let temp = try? readNumber(key: key), temp.isFinite && temp > 10.0 && temp < 130.0 {
-                results.append(ThermalSensor(
-                    id: "smc_\(key)",
-                    name: label,
-                    temperature: temp,
-                    category: cat
-                ))
+            for (key, label, cat) in smcKeys {
+                if onlyPrimaryCategories && cat == .system {
+                    continue
+                }
+                if let temp = try? readNumber(key: key), temp.isFinite && temp > 10.0 && temp < 130.0 {
+                    results.append(ThermalSensor(
+                        id: "smc_\(key)",
+                        name: label,
+                        temperature: temp,
+                        category: cat
+                    ))
+                }
             }
         }
 
