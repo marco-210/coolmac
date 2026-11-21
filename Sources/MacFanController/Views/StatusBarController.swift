@@ -121,6 +121,7 @@ private struct MenuBarButtonPresentationState: Equatable {
     var trioKey: TrioIconRenderKey?
     var labelText: String
     var classicFanDegreesPerSecond: Int
+    var backingScaleFactor: CGFloat
 }
 
 @MainActor
@@ -146,6 +147,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private var screenWakeObserver: NSObjectProtocol?
     private var systemSleepObserver: NSObjectProtocol?
     private var systemWakeObserver: NSObjectProtocol?
+    private var screenParametersObserver: NSObjectProtocol?
+    private var backingPropertiesObserver: NSObjectProtocol?
     private var secondaryClickRecognizer: NSClickGestureRecognizer?
     private var trackingArea: NSTrackingArea?
     private var isClosingFromStatusItemClick = false
@@ -176,6 +179,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
         configureStatusButton()
         setupScreenSleepObservers()
+        setupDisplayObservers()
         observeAndRenderMenuBarButton()
     }
 
@@ -183,6 +187,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         isObserving = false
         stopFanSpinTimer()
         removeScreenSleepObservers()
+        removeDisplayObservers()
         if let gr = secondaryClickRecognizer, let button = statusItem.button {
             button.removeGestureRecognizer(gr)
             secondaryClickRecognizer = nil
@@ -199,19 +204,23 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func configureStatusButton() {
         guard let button = statusItem.button else { return }
-        button.wantsLayer = true
-        button.layer?.contentsGravity = .center
-        button.layer?.transform = CATransform3DIdentity
+        button.wantsLayer = false
+        if let layer = button.layer {
+            layer.transform = CATransform3DIdentity
+        }
         button.target = self
         button.action = #selector(handleStatusBarClick(_:))
         button.sendAction(on: [.leftMouseUp])
         button.imageHugsTitle = true
         button.imageScaling = .scaleNone
+        button.lineBreakMode = .byClipping
         button.font = Self.menuBarFont
         button.toolTip = "CoolMac"
 
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .vertical)
         button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.required, for: .vertical)
 
         let gr = NSClickGestureRecognizer(target: self, action: #selector(handleSecondaryClick(_:)))
         gr.buttonMask = 0x2
@@ -265,6 +274,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     private func observeAndRenderMenuBarButton() {
         guard isObserving else { return }
 
+        let currentScale = statusItem.button?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+
         let state: MenuBarButtonPresentationState = withObservationTracking {
             let settings = viewModel.menuBarSettings
             let label = viewModel.menuBarLabelText
@@ -292,7 +303,8 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
                 iconStyle: settings.iconStyle,
                 trioKey: trioKey,
                 labelText: label,
-                classicFanDegreesPerSecond: degPerSec
+                classicFanDegreesPerSecond: degPerSec,
+                backingScaleFactor: currentScale
             )
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -305,6 +317,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func updateButtonTitle(text: String, hasIcon: Bool) {
         guard let button = statusItem.button else { return }
+        button.lineBreakMode = .byClipping
         if text.isEmpty {
             button.attributedTitle = NSAttributedString()
             button.title = ""
@@ -334,7 +347,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         guard state != lastPresentedState, let button = statusItem.button else { return }
         lastPresentedState = state
 
-        let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let scale = state.backingScaleFactor
 
         if state.showIcon {
             let iconImage: NSImage?
@@ -360,7 +373,9 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             updateButtonTitle(text: text, hasIcon: false)
         }
 
-        button.layer?.transform = CATransform3DIdentity
+        if let layer = button.layer {
+            layer.transform = CATransform3DIdentity
+        }
 
         if isPopoverShown {
             button.isHighlighted = true
@@ -433,6 +448,43 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         if let observer = systemWakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             systemWakeObserver = nil
+        }
+    }
+
+    private func setupDisplayObservers() {
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self, self.isObserving else { return }
+                self.observeAndRenderMenuBarButton()
+            }
+        }
+
+        if let win = statusItem.button?.window {
+            backingPropertiesObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeBackingPropertiesNotification,
+                object: win,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self = self, self.isObserving else { return }
+                    self.observeAndRenderMenuBarButton()
+                }
+            }
+        }
+    }
+
+    private func removeDisplayObservers() {
+        if let obs = screenParametersObserver {
+            NotificationCenter.default.removeObserver(obs)
+            screenParametersObserver = nil
+        }
+        if let obs = backingPropertiesObserver {
+            NotificationCenter.default.removeObserver(obs)
+            backingPropertiesObserver = nil
         }
     }
 
@@ -541,7 +593,9 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func handleStatusBarClick(_ sender: NSStatusBarButton) {
-        sender.layer?.transform = CATransform3DIdentity
+        if let layer = sender.layer {
+            layer.transform = CATransform3DIdentity
+        }
 
         if let event = NSApplication.shared.currentEvent,
             event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {

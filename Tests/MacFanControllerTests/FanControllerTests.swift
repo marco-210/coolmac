@@ -1366,10 +1366,22 @@ final class FanControllerTests: XCTestCase {
             "Status bar button must have .required horizontal compression resistance to prevent text truncation/tightening"
         )
         XCTAssertEqual(
+            button.contentCompressionResistancePriority(for: .vertical),
+            .required,
+            "Status bar button must have .required vertical compression resistance"
+        )
+        XCTAssertEqual(
             button.contentHuggingPriority(for: .horizontal),
             .required,
             "Status bar button must have .required horizontal hugging priority"
         )
+        XCTAssertEqual(
+            button.contentHuggingPriority(for: .vertical),
+            .required,
+            "Status bar button must have .required vertical hugging priority"
+        )
+        XCTAssertEqual(button.lineBreakMode, .byClipping, "Status bar button must use .byClipping to prevent word wrapping")
+        XCTAssertFalse(button.wantsLayer, "Status bar button must not force layer backing")
 
         // 2. Verify button layer transform is identity (never scaled down to 0.9)
         let initialTransform = button.layer?.transform ?? CATransform3DIdentity
@@ -1380,48 +1392,126 @@ final class FanControllerTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         let afterClickTransform = button.layer?.transform ?? CATransform3DIdentity
         XCTAssertTrue(CATransform3DIsIdentity(afterClickTransform), "Layer transform must remain identity after click (no 0.9x shrinking)")
+        statusController.closePopover()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 
-        // 4. Verify typography across various label configurations
-        let testLabels = [
-            "37%",
-            "37% • 40W",
-            "37% • 40W • 100%",
-            "100% • 4,500 RPM • 65°C • GPU 62°C • 40W • 100%"
+        // 4. Verify typography across distinct label and icon configurations
+        struct TypographyTestCase {
+            var name: String
+            var configure: (inout MenuBarDisplaySettings) -> Void
+            var expectsText: Bool
+        }
+
+        let testCases: [TypographyTestCase] = [
+            TypographyTestCase(name: "Fan% only", configure: { s in
+                s.showIcon = true
+                s.showPercentage = true
+                s.showRPM = false
+                s.showCPUTemp = false
+                s.showGPUTemp = false
+                s.showPowerWatts = false
+                s.showBatteryPercent = false
+            }, expectsText: true),
+            TypographyTestCase(name: "Fan% and Power Watts", configure: { s in
+                s.showIcon = true
+                s.showPercentage = true
+                s.showRPM = false
+                s.showCPUTemp = false
+                s.showGPUTemp = false
+                s.showPowerWatts = true
+                s.showBatteryPercent = false
+            }, expectsText: true),
+            TypographyTestCase(name: "Fan% + Power + Battery", configure: { s in
+                s.showIcon = true
+                s.showPercentage = true
+                s.showRPM = false
+                s.showCPUTemp = false
+                s.showGPUTemp = false
+                s.showPowerWatts = true
+                s.showBatteryPercent = true
+            }, expectsText: true),
+            TypographyTestCase(name: "Full long label metrics", configure: { s in
+                s.showIcon = true
+                s.showPercentage = true
+                s.showRPM = true
+                s.showCPUTemp = true
+                s.showGPUTemp = true
+                s.showPowerWatts = true
+                s.showBatteryPercent = true
+            }, expectsText: true),
+            TypographyTestCase(name: "No icon, text only", configure: { s in
+                s.showIcon = false
+                s.showPercentage = true
+                s.showRPM = false
+                s.showCPUTemp = false
+                s.showGPUTemp = false
+                s.showPowerWatts = true
+                s.showBatteryPercent = false
+            }, expectsText: true),
+            TypographyTestCase(name: "No icon, empty metrics (sanitized to icon-only)", configure: { s in
+                s.showIcon = false
+                s.showPercentage = false
+                s.showRPM = false
+                s.showCPUTemp = false
+                s.showGPUTemp = false
+                s.showPowerWatts = false
+                s.showBatteryPercent = false
+            }, expectsText: false),
+            TypographyTestCase(name: "Icon only, empty metrics", configure: { s in
+                s.showIcon = true
+                s.showPercentage = false
+                s.showRPM = false
+                s.showCPUTemp = false
+                s.showGPUTemp = false
+                s.showPowerWatts = false
+                s.showBatteryPercent = false
+            }, expectsText: false)
         ]
 
-        for label in testLabels {
-            // Update settings to trigger presentation update
+        for tc in testCases {
             var s = vm.menuBarSettings
-            s.showIcon = true
-            s.showPercentage = true
-            s.showPowerWatts = true
-            s.showBatteryPercent = true
+            tc.configure(&s)
             vm.updateMenuBarSettings(s)
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 
-            // Verify attributedTitle attributes
-            let attrTitle = button.attributedTitle
-            XCTAssertGreaterThan(attrTitle.length, 0, "Attributed title should not be empty")
+            if tc.expectsText {
+                let attrTitle = button.attributedTitle
+                XCTAssertGreaterThan(attrTitle.length, 0, "Attributed title should not be empty for \(tc.name)")
 
-            var effectiveRange = NSRange(location: 0, length: 0)
-            let font = attrTitle.attribute(.font, at: 0, effectiveRange: &effectiveRange) as? NSFont
-            XCTAssertNotNil(font, "Font must be present in attributed title")
-            XCTAssertEqual(font?.pointSize ?? 0, 12.5, accuracy: 0.01, "Font size must remain consistently 12.5pt for: \(label)")
+                var effectiveRange = NSRange(location: 0, length: 0)
+                let font = attrTitle.attribute(.font, at: 0, effectiveRange: &effectiveRange) as? NSFont
+                XCTAssertNotNil(font, "Font must be present in attributed title for \(tc.name)")
+                XCTAssertEqual(font?.pointSize ?? 0, 12.5, accuracy: 0.01, "Font size must remain consistently 12.5pt for \(tc.name)")
 
-            let paragraphStyle = attrTitle.attribute(.paragraphStyle, at: 0, effectiveRange: &effectiveRange) as? NSParagraphStyle
-            XCTAssertNotNil(paragraphStyle, "Paragraph style must be present in attributed title")
-            XCTAssertFalse(
-                paragraphStyle?.allowsDefaultTighteningForTruncation ?? true,
-                "Tightening for truncation must be disabled to prevent glyph squishing"
-            )
+                let paragraphStyle = attrTitle.attribute(.paragraphStyle, at: 0, effectiveRange: &effectiveRange) as? NSParagraphStyle
+                XCTAssertNotNil(paragraphStyle, "Paragraph style must be present in attributed title for \(tc.name)")
+                XCTAssertFalse(
+                    paragraphStyle?.allowsDefaultTighteningForTruncation ?? true,
+                    "Tightening for truncation must be disabled to prevent glyph squishing for \(tc.name)"
+                )
+                XCTAssertEqual(
+                    paragraphStyle?.lineBreakMode,
+                    .byClipping,
+                    "Line break mode in paragraph style must be .byClipping for \(tc.name)"
+                )
 
-            // Verify button font property matches
-            XCTAssertEqual(button.font?.pointSize ?? 0, 12.5, accuracy: 0.01)
+                XCTAssertEqual(button.font?.pointSize ?? 0, 12.5, accuracy: 0.01)
+                XCTAssertEqual(button.lineBreakMode, .byClipping)
+            } else {
+                XCTAssertEqual(button.attributedTitle.length, 0, "Attributed title must be empty for \(tc.name)")
+                XCTAssertEqual(button.title, "", "Plain title must be empty for \(tc.name)")
+                XCTAssertEqual(button.imagePosition, .imageOnly, "Button image position must be imageOnly for \(tc.name)")
+            }
 
-            // Verify layer transform is still identity
             let transform = button.layer?.transform ?? CATransform3DIdentity
-            XCTAssertTrue(CATransform3DIsIdentity(transform), "Layer transform must remain identity for label: \(label)")
+            XCTAssertTrue(CATransform3DIsIdentity(transform), "Layer transform must remain identity for \(tc.name)")
         }
+
+        // 5. Test display parameter change notification does not distort layout
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let afterScreenParamTransform = button.layer?.transform ?? CATransform3DIdentity
+        XCTAssertTrue(CATransform3DIsIdentity(afterScreenParamTransform), "Layer transform must remain identity after screen parameter change")
     }
 
     @MainActor
