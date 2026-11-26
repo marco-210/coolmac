@@ -1322,6 +1322,66 @@ public struct DashboardView: View {
                     }
 
                     TrioSettingsGroup(
+                        "Startup & Login",
+                        footnote: "Registers CoolMac in macOS Login Items so fan curves and telemetry start automatically when you log in."
+                    ) {
+                        TrioSettingsToggleRow(
+                            symbol: "power.circle.fill",
+                            tint: .green,
+                            title: "Open at Login",
+                            subtitle: LaunchAtLoginService.shared.statusDescription,
+                            isOn: Binding(
+                                get: { LaunchAtLoginService.shared.isEnabled },
+                                set: { _ = LaunchAtLoginService.shared.setEnabled($0) }
+                            )
+                        )
+
+                        if LaunchAtLoginService.shared.requiresApproval {
+                            TrioSettingsDivider()
+
+                            HStack(spacing: 12) {
+                                TrioSettingsIcon(symbol: "gearshape.fill", tint: .orange, size: 26)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Login Item Approval Required")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                    Text("Allow CoolMac under System Settings → General → Login Items.")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+
+                                Button("Open Login Items…") {
+                                    LaunchAtLoginService.shared.openSystemLoginItemsSettings()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            .padding(.horizontal, TrioMetrics.rowPaddingH)
+                            .padding(.vertical, TrioMetrics.rowPaddingV)
+                        }
+
+                        if let loginError = LaunchAtLoginService.shared.lastErrorMessage {
+                            TrioSettingsDivider()
+
+                            HStack(spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.orange)
+                                Text(loginError)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                            }
+                            .padding(.horizontal, TrioMetrics.rowPaddingH)
+                            .padding(.vertical, TrioMetrics.rowPaddingV)
+                        }
+                    }
+
+                    TrioSettingsGroup(
                         "Software Updates",
                         footnote: "Updates are verified against the official SHA-256 manifest on coolmac.pages.dev before replacing the app bundle."
                     ) {

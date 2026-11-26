@@ -55,6 +55,10 @@ public struct MenuBarPopupView: View {
         AutoUpdateService.shared
     }
 
+    private var launchAtLogin: LaunchAtLoginService {
+        LaunchAtLoginService.shared
+    }
+
     private var batteryAccentColor: Color {
         switch viewModel.batteryState.tintRole {
         case .positive: return .green
@@ -701,6 +705,23 @@ public struct MenuBarPopupView: View {
                         updater.availableManifest.map { "Install Update (v\($0.version))…" } ?? "Check for Updates…",
                         systemImage: "arrow.triangle.2.circlepath.circle"
                     )
+                }
+
+                Toggle(
+                    isOn: Binding(
+                        get: { launchAtLogin.isEnabled },
+                        set: { _ = launchAtLogin.setEnabled($0) }
+                    )
+                ) {
+                    Label("Open at Login", systemImage: "power.circle")
+                }
+
+                if launchAtLogin.requiresApproval {
+                    Button {
+                        launchAtLogin.openSystemLoginItemsSettings()
+                    } label: {
+                        Label("Approve Login Item in Settings…", systemImage: "gearshape")
+                    }
                 }
 
                 Toggle(

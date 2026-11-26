@@ -19,6 +19,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboardController?.show(section: section)
         }
         AutoUpdateService.shared.startAutomaticUpdateScheduler()
+        LaunchAtLoginService.shared.refreshOnLaunch()
 
         // Ensure no ghost SwiftUI settings or restoration windows remain onscreen at launch,
         // without disturbing the active NSStatusItem status bar window or popover.

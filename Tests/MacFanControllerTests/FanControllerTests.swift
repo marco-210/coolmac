@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import AppKit
+import ServiceManagement
 @testable import MacFanController
 
 final class FanControllerTests: XCTestCase {
@@ -1634,5 +1635,118 @@ final class FanControllerTests: XCTestCase {
         statusController.closePopover()
         XCTAssertFalse(statusController.isPopoverShown)
         XCTAssertFalse(vm.isPopoverVisible)
+    }
+
+    @MainActor
+    func testLaunchAtLoginServiceSMAppServiceAndLaunchAgentFallback() throws {
+        final class MockLaunchAtLoginBackend: LaunchAtLoginBackend, @unchecked Sendable {
+            var isBundledApp: Bool = true
+            var bundlePath: String = "/Applications/CoolMac.app"
+            var bundleIdentifier: String = "com.coolmac.MacFanController"
+            let launchAgentPlistURL: URL
+            var currentSMStatus: SMAppService.Status = .notRegistered
+            var shouldThrowOnRegister: Bool = false
+            var shouldThrowOnUnregister: Bool = false
+            var registerCalls: Int = 0
+            var unregisterCalls: Int = 0
+            var openSettingsCalls: Int = 0
+
+            init(plistURL: URL) {
+                self.launchAgentPlistURL = plistURL
+            }
+
+            func smAppServiceStatus() -> SMAppService.Status {
+                currentSMStatus
+            }
+
+            func registerSMAppService() throws {
+                registerCalls += 1
+                if shouldThrowOnRegister {
+                    throw NSError(domain: "SMAppServiceErrorDomain", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ad-hoc signature rejected"])
+                }
+                currentSMStatus = .enabled
+            }
+
+            func unregisterSMAppService() throws {
+                unregisterCalls += 1
+                if shouldThrowOnUnregister {
+                    throw NSError(domain: "SMAppServiceErrorDomain", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unregister failed"])
+                }
+                currentSMStatus = .notRegistered
+            }
+
+            @MainActor
+            func openSystemLoginItemsSettings() {
+                openSettingsCalls += 1
+            }
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("coolmac-login-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let plistURL = tempDir.appendingPathComponent("LaunchAgents/com.coolmac.MacFanController.plist")
+
+        let backend = MockLaunchAtLoginBackend(plistURL: plistURL)
+        let service = LaunchAtLoginService(backend: backend, observeAppActivation: false)
+
+        // 1. Initial state is disabled
+        XCTAssertEqual(service.status, .disabled)
+        XCTAssertFalse(service.isEnabled)
+
+        // 2. Enabling with working SMAppService succeeds without creating a fallback LaunchAgent
+        XCTAssertTrue(service.setEnabled(true))
+        XCTAssertEqual(backend.registerCalls, 1)
+        XCTAssertEqual(service.status, .enabled)
+        XCTAssertTrue(service.isEnabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plistURL.path))
+
+        // 3. Disabling unregisters SMAppService
+        XCTAssertTrue(service.setEnabled(false))
+        XCTAssertEqual(backend.unregisterCalls, 1)
+        XCTAssertEqual(service.status, .disabled)
+        XCTAssertFalse(service.isEnabled)
+
+        // 4. Requires approval state is reflected and opens system settings
+        backend.currentSMStatus = .requiresApproval
+        service.refreshStatus()
+        XCTAssertEqual(service.status, .requiresApproval)
+        XCTAssertTrue(service.requiresApproval)
+        XCTAssertTrue(service.isEnabled)
+        service.openSystemLoginItemsSettings()
+        XCTAssertEqual(backend.openSettingsCalls, 1)
+
+        // 5. Fallback to user LaunchAgent plist when SMAppService rejects registration
+        backend.currentSMStatus = .notRegistered
+        backend.shouldThrowOnRegister = true
+        service.refreshStatus()
+        XCTAssertTrue(service.setEnabled(true))
+        XCTAssertEqual(service.status, .enabledViaLaunchAgent)
+        XCTAssertTrue(service.isEnabled)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: plistURL.path))
+
+        let data = try Data(contentsOf: plistURL)
+        let dict = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
+        XCTAssertEqual(dict["Label"] as? String, "com.coolmac.MacFanController")
+        XCTAssertEqual(dict["RunAtLoad"] as? Bool, true)
+        XCTAssertEqual(dict["ProgramArguments"] as? [String], ["/usr/bin/open", "-a", "/Applications/CoolMac.app"])
+
+        // 6. Relocation updates LaunchAgent bundle path on launch refresh
+        backend.bundlePath = "/Users/marco/Applications/CoolMac.app"
+        service.refreshOnLaunch()
+        let updatedData = try Data(contentsOf: plistURL)
+        let updatedDict = try XCTUnwrap(PropertyListSerialization.propertyList(from: updatedData, options: [], format: nil) as? [String: Any])
+        XCTAssertEqual(updatedDict["ProgramArguments"] as? [String], ["/usr/bin/open", "-a", "/Users/marco/Applications/CoolMac.app"])
+
+        // 7. Disabling deletes fallback LaunchAgent plist
+        XCTAssertTrue(service.setEnabled(false))
+        XCTAssertEqual(service.status, .disabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plistURL.path))
+
+        // 8. Unbundled execution refuses gracefully without writing plist
+        backend.isBundledApp = false
+        XCTAssertFalse(service.setEnabled(true))
+        XCTAssertNotNil(service.lastErrorMessage)
+        XCTAssertEqual(service.status, .disabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plistURL.path))
     }
 }

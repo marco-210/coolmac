@@ -831,6 +831,11 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
         menu.addItem(.separator())
 
+        let loginItem = NSMenuItem(title: "Open at Login", action: #selector(menuToggleLaunchAtLogin), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = LaunchAtLoginService.shared.isEnabled ? .on : .off
+        menu.addItem(loginItem)
+
         let updater = AutoUpdateService.shared
         let updateTitle: String
         if let manifest = updater.availableManifest {
@@ -882,6 +887,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         guard let raw = sender.representedObject as? String,
               let preset = BuiltinPresetType(rawValue: raw) else { return }
         viewModel.selectPreset(.builtin(preset))
+    }
+
+    @objc private func menuToggleLaunchAtLogin() {
+        LaunchAtLoginService.shared.toggle()
     }
 
     @objc private func menuCheckForUpdates() {
