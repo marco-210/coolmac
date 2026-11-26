@@ -10,6 +10,7 @@ public struct PanelCapsuleSlider: View {
     public var leadingSymbol: String?
     public var tint: Color
     public var animateExternalChanges: Bool
+    public var showsZeroAsOff: Bool?
     public var onEditingChanged: ((Bool) -> Void)?
 
     @State private var isDragging = false
@@ -24,6 +25,7 @@ public struct PanelCapsuleSlider: View {
         leadingSymbol: String? = nil,
         tint: Color = .teal,
         animateExternalChanges: Bool = true,
+        showsZeroAsOff: Bool? = nil,
         onEditingChanged: ((Bool) -> Void)? = nil
     ) {
         self._value = value
@@ -32,6 +34,7 @@ public struct PanelCapsuleSlider: View {
         self.leadingSymbol = leadingSymbol
         self.tint = tint
         self.animateExternalChanges = animateExternalChanges
+        self.showsZeroAsOff = showsZeroAsOff
         self.onEditingChanged = onEditingChanged
     }
 
@@ -92,7 +95,8 @@ public struct PanelCapsuleSlider: View {
     }
 
     private var isZeroOff: Bool {
-        range.lowerBound <= 1.0 && value <= 1.0
+        let useZeroOff = showsZeroAsOff ?? (detentValue != nil || (range.lowerBound <= 0.0 && range.upperBound > 100.0))
+        return useZeroOff && range.lowerBound <= 1.0 && value <= 1.0
     }
 
     public var body: some View {

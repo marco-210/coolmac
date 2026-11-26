@@ -5,6 +5,7 @@ import AppKit
 public enum DashboardSection: String, CaseIterable, Identifiable, Sendable {
     case cooling
     case batteryPower
+    case displays
     case sensors
     case menuBar
 
@@ -16,6 +17,8 @@ public enum DashboardSection: String, CaseIterable, Identifiable, Sendable {
             return "Cooling & Fans"
         case .batteryPower:
             return "Battery & Power"
+        case .displays:
+            return "Displays & HiDPI"
         case .sensors:
             return "Thermal Matrix"
         case .menuBar:
@@ -29,6 +32,8 @@ public enum DashboardSection: String, CaseIterable, Identifiable, Sendable {
             return "fanblades.fill"
         case .batteryPower:
             return "bolt.batteryblock.fill"
+        case .displays:
+            return "display.2"
         case .sensors:
             return "thermometer.medium"
         case .menuBar:
@@ -113,9 +118,21 @@ public final class FanViewModel: @unchecked Sendable {
     private let powerService = PowerBatteryService.shared
     private let presetManager: FanPresetManager
     private let writer = PrivilegedSMCWriter.shared
+    public let displayManager: DisplayControlManager
 
-    public init(autoStartTelemetry: Bool = true, presetManager: FanPresetManager = .shared) {
+    public init(
+        autoStartTelemetry: Bool = true,
+        presetManager: FanPresetManager = .shared,
+        displayManager: DisplayControlManager? = nil
+    ) {
         self.presetManager = presetManager
+        if let dm = displayManager {
+            self.displayManager = dm
+        } else if Thread.isMainThread {
+            self.displayManager = MainActor.assumeIsolated { DisplayControlManager.shared }
+        } else {
+            self.displayManager = DispatchQueue.main.sync { DisplayControlManager.shared }
+        }
         checkHardware()
         loadPresets()
         setupTerminationObserver()
@@ -673,9 +690,23 @@ public final class FanViewModel: @unchecked Sendable {
         timer?.invalidate()
         timer = nil
         scheduledInterval = 0
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { displayManager.handleScreenSleep(true) }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.displayManager.handleScreenSleep(true)
+            }
+        }
     }
 
     private func resumeTelemetryAfterWake() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { displayManager.handleScreenSleep(false) }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.displayManager.handleScreenSleep(false)
+            }
+        }
         guard isTelemetryActive else { return }
         pollTelemetry(forceFull: isAnyUIVisible)
         rescheduleTimerIfNeeded()
@@ -686,6 +717,9 @@ public final class FanViewModel: @unchecked Sendable {
         hasHandledTermination = true
         stopTelemetry()
         powerService.stopPowerSourceMonitoring()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { displayManager.cleanupOnTermination() }
+        }
 
         let didOverrideHardwareFans = lastWrittenState.values.contains(where: { $0.mode == .manual })
             || fans.contains(where: { $0.mode == .manual || $0.isForced })

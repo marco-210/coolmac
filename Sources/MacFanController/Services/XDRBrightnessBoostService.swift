@@ -8,6 +8,7 @@ import QuartzCore
 public final class XDRBrightnessBoostService {
     public static let shared = XDRBrightnessBoostService()
 
+    @MainActor
     private final class EDRTriggerEntry {
         let displayID: CGDirectDisplayID
         let window: NSWindow
@@ -27,9 +28,9 @@ public final class XDRBrightnessBoostService {
                 backing: .buffered,
                 defer: false
             )
-            win.isOpaque = false
+            win.isOpaque = true
             win.backgroundColor = .clear
-            win.alphaValue = 0.01
+            win.alphaValue = 1.0
             win.ignoresMouseEvents = true
             win.hasShadow = false
             win.isReleasedWhenClosed = false
@@ -45,7 +46,7 @@ public final class XDRBrightnessBoostService {
             layer.pixelFormat = .rgba16Float
             layer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
             layer.wantsExtendedDynamicRangeContent = true
-            layer.isOpaque = false
+            layer.isOpaque = true
             layer.drawableSize = CGSize(width: 1, height: 1)
             layer.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
             hostView.layer = layer
@@ -160,6 +161,21 @@ public final class XDRBrightnessBoostService {
             entry.close()
         }
         entries.removeAll()
+    }
+
+    public func syncOnlineDisplays(_ onlineIDs: Set<CGDirectDisplayID>) {
+        var removedAny = false
+        for displayID in Array(entries.keys) {
+            let screen = DisplayModeService.shared.screen(for: displayID)
+            let supportsEDR = (screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1.0) > 1.05
+            if !onlineIDs.contains(displayID) || !supportsEDR {
+                entries.removeValue(forKey: displayID)?.close()
+                removedAny = true
+            }
+        }
+        if removedAny {
+            updateTimerState()
+        }
     }
 
     private func updateTimerState() {

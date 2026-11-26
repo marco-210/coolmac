@@ -4,33 +4,46 @@ import Foundation
 public enum DisplayInputSource: UInt16, Codable, CaseIterable, Identifiable, Sendable {
     case vga1 = 0x01
     case dvi1 = 0x03
+    case dvi2 = 0x04
     case displayPort1 = 0x0F
     case displayPort2 = 0x10
     case hdmi1 = 0x11
     case hdmi2 = 0x12
+    case hdmi3 = 0x13
     case usbC = 0x1B
+    case usbC2 = 0x1C
 
     public var id: UInt16 { rawValue }
 
     public var title: String {
         switch self {
         case .vga1: return "VGA"
-        case .dvi1: return "DVI"
+        case .dvi1: return "DVI 1"
+        case .dvi2: return "DVI 2"
         case .displayPort1: return "DisplayPort 1"
         case .displayPort2: return "DisplayPort 2"
         case .hdmi1: return "HDMI 1"
         case .hdmi2: return "HDMI 2"
+        case .hdmi3: return "HDMI 3"
         case .usbC: return "USB-C"
+        case .usbC2: return "USB-C 2"
         }
     }
 
     public var symbolName: String {
         switch self {
-        case .usbC: return "cable.connector"
-        case .hdmi1, .hdmi2: return "tv"
+        case .usbC, .usbC2: return "cable.connector"
+        case .hdmi1, .hdmi2, .hdmi3: return "tv"
         case .displayPort1, .displayPort2: return "display"
-        case .dvi1, .vga1: return "cable.connector.horizontal"
+        case .dvi1, .dvi2, .vga1: return "cable.connector.horizontal"
         }
+    }
+
+    public static func displayTitle(for rawValue: UInt16) -> String {
+        if let known = DisplayInputSource(rawValue: rawValue) {
+            return known.title
+        }
+        return String(format: "Input (0x%02X)", rawValue)
     }
 }
 
@@ -263,6 +276,12 @@ public struct DisplayPerScreenSettings: Codable, Equatable, Sendable {
 
     public var isColorTableNeutral: Bool {
         softwareBrightness >= 0.999 && colorWarmth <= 0.001 && !xdrBoostEnabled
+    }
+
+    public var xdrBoostGain: Double {
+        guard xdrBoostEnabled else { return 1.0 }
+        let clampedIntensity = max(0.0, min(1.0, xdrBoostIntensity.isFinite ? xdrBoostIntensity : 0.85))
+        return 1.0 + clampedIntensity * 1.0
     }
 }
 
@@ -544,7 +563,7 @@ public enum DisplayGammaMath {
     /// Computes a 256-entry RGB gamma ramp combining:
     /// - `softwareBrightness` in `0.25...1.0` (PWM-free software dimming)
     /// - `colorWarmth` in `0.0...1.0` (shifts white point from 6500K neutral toward ~2700K amber)
-    /// - `xdrHeadroomCompensation` in `0.5...1.0` (optional gamma floor adjustment)
+    /// - `xdrCompensation` in `0.40...3.0` (optional XDR EDR headroom gain `> 1.0` or attenuation)
     public static func makeTables(
         sampleCount: Int = 256,
         softwareBrightness: Double,
@@ -554,11 +573,12 @@ public enum DisplayGammaMath {
         let count = max(16, sampleCount)
         let bright = max(0.20, min(1.0, softwareBrightness.isFinite ? softwareBrightness : 1.0))
         let warm = max(0.0, min(1.0, colorWarmth.isFinite ? colorWarmth : 0.0))
-        let comp = max(0.40, min(1.0, xdrCompensation.isFinite ? xdrCompensation : 1.0))
+        let comp = max(0.40, min(3.0, xdrCompensation.isFinite ? xdrCompensation : 1.0))
 
         let rScale = Float(bright * comp)
         let gScale = Float(bright * comp * (1.0 - warm * 0.22))
         let bScale = Float(bright * comp * (1.0 - warm * 0.54))
+        let upperBound = max(1.0, max(rScale, max(gScale, bScale)))
 
         var r = [CGGammaValue](repeating: 0, count: count)
         var g = [CGGammaValue](repeating: 0, count: count)
@@ -567,9 +587,9 @@ public enum DisplayGammaMath {
         let denom = Float(count - 1)
         for i in 0..<count {
             let linear = Float(i) / denom
-            r[i] = min(1.0, max(0.0, linear * rScale))
-            g[i] = min(1.0, max(0.0, linear * gScale))
-            b[i] = min(1.0, max(0.0, linear * bScale))
+            r[i] = min(upperBound, max(0.0, linear * rScale))
+            g[i] = min(upperBound, max(0.0, linear * gScale))
+            b[i] = min(upperBound, max(0.0, linear * bScale))
         }
 
         return RGBGammaTables(red: r, green: g, blue: b)

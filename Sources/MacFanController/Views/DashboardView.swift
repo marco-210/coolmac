@@ -98,6 +98,7 @@ public struct DashboardView: View {
         switch section {
         case .cooling: return .blue
         case .batteryPower: return .green
+        case .displays: return .purple
         case .sensors: return .orange
         case .menuBar: return .indigo
         }
@@ -130,6 +131,12 @@ public struct DashboardView: View {
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(viewModel.batteryState.isCharging ? .green : .secondary)
+                        .fixedSize()
+                } else if section == .displays && !viewModel.displayManager.displays.isEmpty {
+                    Text("\(viewModel.displayManager.displays.count)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                         .fixedSize()
                 } else if section == .sensors && !viewModel.sensors.isEmpty {
                     Text("\(viewModel.sensors.count)")
@@ -211,6 +218,8 @@ public struct DashboardView: View {
             coolingDetailPage
         case .batteryPower:
             batteryPowerDetailPage
+        case .displays:
+            DisplaysDetailView(viewModel: viewModel, displayManager: viewModel.displayManager)
         case .sensors:
             sensorsDetailPage
         case .menuBar:

@@ -120,12 +120,18 @@ public final class DisplayModeService: @unchecked Sendable {
 
         let match = cgModes.first { mode in
             mode.ioDisplayModeID == target.modeNumber
+                && mode.width == target.logicalWidth
+                && mode.height == target.logicalHeight
+                && mode.pixelWidth == target.pixelWidth
+                && mode.pixelHeight == target.pixelHeight
         } ?? cgModes.first { mode in
             mode.width == target.logicalWidth
                 && mode.height == target.logicalHeight
                 && mode.pixelWidth == target.pixelWidth
                 && mode.pixelHeight == target.pixelHeight
                 && abs((mode.refreshRate > 0 ? mode.refreshRate : 60.0) - target.refreshRate) < 0.6
+        } ?? cgModes.first { mode in
+            target.modeNumber > 0 && mode.ioDisplayModeID == target.modeNumber
         }
 
         guard let chosenMode = match else { return false }
@@ -161,6 +167,7 @@ public final class DisplayModeService: @unchecked Sendable {
     public func setMainDisplay(_ targetDisplayID: CGDirectDisplayID) -> Bool {
         let ids = onlineDisplayIDs()
         guard ids.contains(targetDisplayID) else { return false }
+        guard CGDisplayMirrorsDisplay(targetDisplayID) == kCGNullDirectDisplay else { return false }
         let targetBounds = CGDisplayBounds(targetDisplayID)
         let dx = Int32(-round(targetBounds.origin.x))
         let dy = Int32(-round(targetBounds.origin.y))
@@ -210,13 +217,11 @@ public final class DisplayModeService: @unchecked Sendable {
             }
         }
 
-        let xdrComp: Double = settings.xdrBoostEnabled
-            ? max(0.65, 1.0 - (1.0 - settings.xdrBoostIntensity) * 0.25)
-            : 1.0
+        let xdrGain: Double = settings.xdrBoostGain
         let tables = DisplayGammaMath.makeTables(
             softwareBrightness: settings.softwareBrightness,
             colorWarmth: settings.colorWarmth,
-            xdrCompensation: xdrComp
+            xdrCompensation: xdrGain
         )
         return tables.red.withUnsafeBufferPointer { rBuf in
             tables.green.withUnsafeBufferPointer { gBuf in

@@ -808,6 +808,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         powerItem.target = self
         menu.addItem(powerItem)
 
+        let displaysItem = NSMenuItem(title: "Displays & HiDPI…", action: #selector(menuOpenDisplays), keyEquivalent: "")
+        displaysItem.target = self
+        menu.addItem(displaysItem)
+
         let iconItem = NSMenuItem(title: "Menu Bar & Icon Settings…", action: #selector(menuOpenMenuBarSettings), keyEquivalent: "")
         iconItem.target = self
         menu.addItem(iconItem)
@@ -873,6 +877,10 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     @objc private func menuOpenPower() {
         onOpenDashboard(.batteryPower)
+    }
+
+    @objc private func menuOpenDisplays() {
+        onOpenDashboard(.displays)
     }
 
     @objc private func menuOpenMenuBarSettings() {

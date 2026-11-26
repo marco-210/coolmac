@@ -49,6 +49,7 @@ public final class LiveDisplayControlBackend: DisplayControlBackend {
         onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
     ) -> [ManagedDisplayInfo] {
         let onlineIDs = modes.onlineDisplayIDs()
+        xdrSvc.syncOnlineDisplays(Set(onlineIDs))
         let externalIDs = onlineIDs.filter { CGDisplayIsBuiltin($0) == 0 && !activeVirtualIDs.contains($0) }
         let ddcSupportedIDs = ddc.refreshExternalDDCEndpoints(for: externalIDs)
 
@@ -77,9 +78,9 @@ public final class LiveDisplayControlBackend: DisplayControlBackend {
             let scale = screen?.backingScaleFactor ?? (isHiDPI ? 2.0 : 1.0)
             let rotation = Int(CGDisplayRotation(id))
 
-            let supportsNative = !isVirtual && ddc.supportsNativeBrightness(displayID: id)
-            let nativeVal = supportsNative ? ddc.getNativeBrightness(displayID: id) : nil
             let supportsDDC = !isBuiltIn && !isVirtual && ddcSupportedIDs.contains(id)
+            let supportsNative = !isVirtual && (isBuiltIn || !supportsDDC) && ddc.supportsNativeBrightness(displayID: id)
+            let nativeVal = supportsNative ? ddc.getNativeBrightness(displayID: id) : nil
 
             let currentEDR = Double(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0)
             let maxEDR = Double(screen?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1.0)
@@ -137,7 +138,12 @@ public final class LiveDisplayControlBackend: DisplayControlBackend {
     }
 
     public func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {
-        ddc.writeVCP(vcp, value: value, for: displayID)
+        switch vcp {
+        case .brightness, .contrast, .audioVolume:
+            ddc.writeVCPNormalizedPercent(vcp, percent: Int(value), for: displayID)
+        case .audioMute, .inputSource:
+            ddc.writeVCP(vcp, value: value, for: displayID)
+        }
     }
 
     public func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool {
@@ -205,6 +211,8 @@ public final class DisplayControlManager {
     public var lastStatusMessage: String? = nil
 
     private var perScreenSettings: [String: DisplayPerScreenSettings] = [:]
+    private var ddcWriteGeneration: [String: Int] = [:]
+    private var appliedColorOnDiscoveryKeys: Set<String> = []
     private let userDefaults: UserDefaults
     private let settingsKey = "com.coolmac.displaySettings.v1"
     private let virtualPresetsKey = "com.coolmac.virtualDisplayPresets.v1"
@@ -279,23 +287,48 @@ public final class DisplayControlManager {
         }
     }
 
+    @MainActor
+    private final class SyncDDCBuffer {
+        var didFinishFetch = false
+        var updates: [(CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?)] = []
+    }
+
+    private func generationKey(displayID: CGDirectDisplayID, vcp: DDCVCPCode) -> String {
+        "\(displayID)-\(vcp.rawValue)"
+    }
+
+    private func bumpDDCGeneration(displayID: CGDirectDisplayID, vcp: DDCVCPCode) {
+        let key = generationKey(displayID: displayID, vcp: vcp)
+        ddcWriteGeneration[key, default: 0] &+= 1
+    }
+
     public func refreshDisplays(queryDDC: Bool = true) {
         isRefreshing = true
         let previousByID = Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0) })
         let activeVirtualIDs = backend.allActiveVirtualDisplayIDs()
+        let snapshotGenerations = ddcWriteGeneration
+
+        let buffer = SyncDDCBuffer()
 
         var updated = backend.fetchDisplays(
             savedSettings: perScreenSettings,
             activeVirtualIDs: activeVirtualIDs,
             queryDDC: queryDDC
         ) { [weak self] id, b, c, v, m, inp in
+            if !buffer.didFinishFetch {
+                buffer.updates.append((id, b, c, v, m, inp))
+                return
+            }
             guard let self else { return }
-            guard let idx = self.displays.firstIndex(where: { $0.id == id }) else { return }
-            if let b { self.displays[idx].ddcBrightness = max(0, min(100, b)) }
-            if let c { self.displays[idx].ddcContrast = max(0, min(100, c)) }
-            if let v { self.displays[idx].ddcVolume = max(0, min(100, v)) }
-            if let m { self.displays[idx].ddcMuted = m }
-            if let inp { self.displays[idx].ddcInputSource = inp }
+            self.applyDDCUpdate(
+                id: id,
+                brightness: b,
+                contrast: c,
+                volume: v,
+                muted: m,
+                input: inp,
+                snapshotGenerations: snapshotGenerations
+            )
         }
 
         // Preserve any previously fetched DDC metrics until async refresh completes
@@ -310,12 +343,95 @@ public final class DisplayControlManager {
         }
 
         displays = updated
+        buffer.didFinishFetch = true
+        for item in buffer.updates {
+            applyDDCUpdate(
+                id: item.0,
+                brightness: item.1,
+                contrast: item.2,
+                volume: item.3,
+                muted: item.4,
+                input: item.5,
+                snapshotGenerations: snapshotGenerations
+            )
+        }
+
+        // Prune disconnected screens so re-plugging reapplies persisted color/XDR adjustments
+        let currentKeys = Set(displays.map(\.persistenceKey))
+        appliedColorOnDiscoveryKeys = appliedColorOnDiscoveryKeys.intersection(currentKeys)
+
+        if !hasCleanedUp {
+            for display in displays where !appliedColorOnDiscoveryKeys.contains(display.persistenceKey) {
+                appliedColorOnDiscoveryKeys.insert(display.persistenceKey)
+                let settings = DisplayPerScreenSettings(
+                    softwareBrightness: display.softwareBrightness,
+                    colorWarmth: display.colorWarmth,
+                    xdrBoostEnabled: display.xdrBoostEnabled,
+                    xdrBoostIntensity: display.xdrBoostIntensity
+                )
+                if !settings.isColorTableNeutral {
+                    if display.xdrBoostEnabled && display.supportsXDRBoost {
+                        backend.setXDRBoost(enabled: true, intensity: display.xdrBoostIntensity, for: display.id)
+                    }
+                    _ = backend.applyGamma(settings, to: display.id)
+                }
+            }
+        }
+
+        // Reconcile virtual mirror source metadata with live CoreGraphics mirror state
+        var presetsChanged = false
+        for i in virtualPresets.indices {
+            if let sourceID = virtualPresets[i].mirrorSourceDisplayID {
+                let virtID = backend.activeVirtualDisplayID(for: virtualPresets[i].id)
+                let stillMirrored = virtID != nil && displays.contains(where: { $0.id == sourceID && $0.mirrorMasterID == virtID })
+                if !virtualPresets[i].isEnabled || !stillMirrored {
+                    virtualPresets[i].mirrorSourceDisplayID = nil
+                    presetsChanged = true
+                }
+            }
+        }
+        if presetsChanged {
+            persistVirtualPresets()
+        }
+
         if let sel = selectedDisplayID, displays.contains(where: { $0.id == sel }) {
             // Keep existing selection
         } else {
             selectedDisplayID = displays.first?.id
         }
         isRefreshing = false
+    }
+
+    private func applyDDCUpdate(
+        id: CGDirectDisplayID,
+        brightness: Int?,
+        contrast: Int?,
+        volume: Int?,
+        muted: Bool?,
+        input: UInt16?,
+        snapshotGenerations: [String: Int]
+    ) {
+        guard let idx = displays.firstIndex(where: { $0.id == id }) else { return }
+        if let brightness,
+           ddcWriteGeneration[generationKey(displayID: id, vcp: .brightness)] == snapshotGenerations[generationKey(displayID: id, vcp: .brightness)] {
+            displays[idx].ddcBrightness = max(0, min(100, brightness))
+        }
+        if let contrast,
+           ddcWriteGeneration[generationKey(displayID: id, vcp: .contrast)] == snapshotGenerations[generationKey(displayID: id, vcp: .contrast)] {
+            displays[idx].ddcContrast = max(0, min(100, contrast))
+        }
+        if let volume,
+           ddcWriteGeneration[generationKey(displayID: id, vcp: .audioVolume)] == snapshotGenerations[generationKey(displayID: id, vcp: .audioVolume)] {
+            displays[idx].ddcVolume = max(0, min(100, volume))
+        }
+        if let muted,
+           ddcWriteGeneration[generationKey(displayID: id, vcp: .audioMute)] == snapshotGenerations[generationKey(displayID: id, vcp: .audioMute)] {
+            displays[idx].ddcMuted = muted
+        }
+        if let input,
+           ddcWriteGeneration[generationKey(displayID: id, vcp: .inputSource)] == snapshotGenerations[generationKey(displayID: id, vcp: .inputSource)] {
+            displays[idx].ddcInputSource = input
+        }
     }
 
     public func setNativeBrightness(_ value: Double, for displayID: CGDirectDisplayID) {
@@ -328,6 +444,7 @@ public final class DisplayControlManager {
 
     public func setDDCBrightness(_ value: Int, for displayID: CGDirectDisplayID) {
         let clamped = max(0, min(100, value))
+        bumpDDCGeneration(displayID: displayID, vcp: .brightness)
         if let idx = displays.firstIndex(where: { $0.id == displayID }) {
             displays[idx].ddcBrightness = clamped
         }
@@ -336,6 +453,7 @@ public final class DisplayControlManager {
 
     public func setDDCContrast(_ value: Int, for displayID: CGDirectDisplayID) {
         let clamped = max(0, min(100, value))
+        bumpDDCGeneration(displayID: displayID, vcp: .contrast)
         if let idx = displays.firstIndex(where: { $0.id == displayID }) {
             displays[idx].ddcContrast = clamped
         }
@@ -344,6 +462,7 @@ public final class DisplayControlManager {
 
     public func setDDCVolume(_ value: Int, for displayID: CGDirectDisplayID) {
         let clamped = max(0, min(100, value))
+        bumpDDCGeneration(displayID: displayID, vcp: .audioVolume)
         if let idx = displays.firstIndex(where: { $0.id == displayID }) {
             displays[idx].ddcVolume = clamped
             if clamped > 0 { displays[idx].ddcMuted = false }
@@ -354,11 +473,13 @@ public final class DisplayControlManager {
     public func toggleDDCMute(for displayID: CGDirectDisplayID) {
         guard let idx = displays.firstIndex(where: { $0.id == displayID }) else { return }
         let nextMuted = !displays[idx].ddcMuted
+        bumpDDCGeneration(displayID: displayID, vcp: .audioMute)
         displays[idx].ddcMuted = nextMuted
         backend.writeDDC(.audioMute, value: nextMuted ? 1 : 2, for: displayID)
     }
 
     public func setDDCInputSource(_ source: DisplayInputSource, for displayID: CGDirectDisplayID) {
+        bumpDDCGeneration(displayID: displayID, vcp: .inputSource)
         if let idx = displays.firstIndex(where: { $0.id == displayID }) {
             displays[idx].ddcInputSource = source.rawValue
         }
@@ -439,6 +560,8 @@ public final class DisplayControlManager {
         if ok {
             lastStatusMessage = "Updated primary main display"
             refreshDisplays(queryDDC: false)
+        } else {
+            lastStatusMessage = "Could not set primary main display"
         }
         return ok
     }
@@ -447,8 +570,18 @@ public final class DisplayControlManager {
     public func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool {
         let ok = backend.setMirroring(displayID: displayID, masterID: masterID)
         if ok {
+            if masterID == nil {
+                var changed = false
+                for i in virtualPresets.indices where virtualPresets[i].mirrorSourceDisplayID == displayID {
+                    virtualPresets[i].mirrorSourceDisplayID = nil
+                    changed = true
+                }
+                if changed { persistVirtualPresets() }
+            }
             lastStatusMessage = masterID == nil ? "Extended display desktop" : "Enabled display mirroring"
             refreshDisplays(queryDDC: false)
+        } else {
+            lastStatusMessage = "Could not update display mirroring configuration"
         }
         return ok
     }
@@ -488,13 +621,20 @@ public final class DisplayControlManager {
     @discardableResult
     public func mirrorPhysicalDisplayToVirtual(physicalID: CGDirectDisplayID, virtualPresetID: UUID) -> Bool {
         guard let idx = virtualPresets.firstIndex(where: { $0.id == virtualPresetID }) else { return false }
+        var didCreateVirtual = false
         let virtualDisplayID: CGDirectDisplayID
         if let existingID = backend.activeVirtualDisplayID(for: virtualPresetID) {
             virtualDisplayID = existingID
+            if !virtualPresets[idx].isEnabled {
+                virtualPresets[idx].isEnabled = true
+                didCreateVirtual = true
+            }
         } else if let createdID = backend.enableVirtualDisplay(virtualPresets[idx]) {
             virtualPresets[idx].isEnabled = true
             virtualDisplayID = createdID
+            didCreateVirtual = true
         } else {
+            lastStatusMessage = "Virtual display creation is unavailable on this system"
             return false
         }
 
@@ -505,6 +645,14 @@ public final class DisplayControlManager {
             persistVirtualPresets()
             refreshDisplays(queryDDC: false)
             lastStatusMessage = "Mirrored physical monitor onto virtual HiDPI screen"
+        } else {
+            if didCreateVirtual {
+                persistVirtualPresets()
+                refreshDisplays(queryDDC: false)
+                lastStatusMessage = "Connected virtual display “\(virtualPresets[idx].name)”, but mirroring failed"
+            } else {
+                lastStatusMessage = "Could not update display mirroring configuration"
+            }
         }
         return ok
     }

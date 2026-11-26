@@ -4,6 +4,7 @@ import AppKit
 public enum PopoverRoute: Equatable, Sendable {
     case summary
     case batteryDetails
+    case displays
 }
 
 public struct MenuBarPopupView: View {
@@ -76,6 +77,16 @@ public struct MenuBarPopupView: View {
                 summaryPage
             case .batteryDetails:
                 batteryDetailsPage
+            case .displays:
+                PopoverDisplaysPage(
+                    displayManager: viewModel.displayManager,
+                    onBack: {
+                        route = .summary
+                    },
+                    onOpenDisplayDashboard: {
+                        openDashboard(section: .displays)
+                    }
+                )
             }
         }
         .padding(14)
@@ -198,7 +209,70 @@ public struct MenuBarPopupView: View {
             PowerInfoBarView(state: viewModel.powerInfoBarState)
 
             lowPowerModeQuickButton
+
+            displaysQuickButton
         }
+    }
+
+    private var displaysQuickButton: some View {
+        let displays = viewModel.displayManager.displays
+        let xdrActive = displays.contains(where: { $0.xdrBoostEnabled })
+        let summaryLabel: String = {
+            if let main = displays.first {
+                if displays.count > 1 {
+                    return "\(displays.count) Displays · \(main.activeResolutionSummary)"
+                }
+                return main.activeResolutionSummary
+            }
+            return "Brightness, HiDPI & Virtual Screens"
+        }()
+
+        return Button {
+            route = .displays
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "display.2")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(xdrActive ? .orange : .purple)
+
+                VStack(alignment: .leading, spacing: 0.5) {
+                    Text("Displays & Brightness")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(summaryLabel)
+                        .font(.system(size: 10, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                if xdrActive {
+                    Text("XDR")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.orange.opacity(0.16), in: Capsule())
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Adjust display brightness, DDC/CI contrast, XDR boost, HiDPI scaling, and virtual screens")
     }
 
     private var lowPowerModeQuickButton: some View {
@@ -659,6 +733,12 @@ public struct MenuBarPopupView: View {
                     openDashboard(section: .batteryPower)
                 } label: {
                     Label("Battery & Power…", systemImage: "bolt.batteryblock.fill")
+                }
+
+                Button {
+                    openDashboard(section: .displays)
+                } label: {
+                    Label("Displays & HiDPI…", systemImage: "display.2")
                 }
 
                 Button {

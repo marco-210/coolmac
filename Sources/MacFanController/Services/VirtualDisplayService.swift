@@ -43,21 +43,23 @@ public final class VirtualDisplayService: @unchecked Sendable {
             return nil
         }
 
-        let maxW = UInt32(max(640, min(7680, preset.hiDPI ? max(preset.width, preset.width) : preset.width)))
-        let maxH = UInt32(max(480, min(4320, preset.hiDPI ? max(preset.height, preset.height) : preset.height)))
+        let maxDims = Self.maxPixelDimensions(for: preset)
+        let maxW = UInt32(maxDims.width)
+        let maxH = UInt32(maxDims.height)
 
         let descriptor = descriptorCls.init()
         invokeSetObject(descriptor, "setName:", preset.name as NSString)
         invokeSetUInt32(descriptor, "setMaxPixelsWide:", maxW)
         invokeSetUInt32(descriptor, "setMaxPixelsHigh:", maxH)
-        // Approximate ~110-160 PPI physical size in mm
-        let mmWidth = max(120.0, Double(maxW) * 25.4 / 160.0)
-        let mmHeight = max(80.0, Double(maxH) * 25.4 / 160.0)
+        // Approximate ~160 PPI (1x) or ~220 PPI (HiDPI) physical size in mm
+        let targetPPI = preset.hiDPI ? 220.0 : 140.0
+        let mmWidth = max(120.0, Double(maxW) * 25.4 / targetPPI)
+        let mmHeight = max(80.0, Double(maxH) * 25.4 / targetPPI)
         invokeSetCGSize(descriptor, "setSizeInMillimeters:", CGSize(width: mmWidth, height: mmHeight))
         invokeSetUInt32(descriptor, "setVendorID:", 0x434D) // 'CM' CoolMac
         invokeSetUInt32(descriptor, "setProductID:", UInt32((preset.width ^ (preset.height << 1)) & 0xFFFF))
-        let serialHash = UInt32(truncatingIfNeeded: preset.id.uuidString.hashValue)
-        invokeSetUInt32(descriptor, "setSerialNum:", serialHash == 0 ? 1 : serialHash)
+        let serialHash = Self.deterministicSerial(for: preset.id)
+        invokeSetUInt32(descriptor, "setSerialNum:", serialHash)
         invokeSetObject(descriptor, "setDispatchQueue:", DispatchQueue.main)
 
         var modeObjects: [AnyObject] = []
@@ -65,8 +67,8 @@ public final class VirtualDisplayService: @unchecked Sendable {
         for pair in candidatePairs {
             if let modeObj = allocInitMode(
                 modeClass: modeCls,
-                width: UInt(pair.width),
-                height: UInt(pair.height),
+                width: UInt32(pair.width),
+                height: UInt32(pair.height),
                 refreshRate: preset.refreshRate
             ) {
                 modeObjects.append(modeObj)
@@ -119,6 +121,27 @@ public final class VirtualDisplayService: @unchecked Sendable {
         _ = all
     }
 
+    public static func maxPixelDimensions(for preset: VirtualDisplayPresetConfig) -> (width: Int, height: Int) {
+        let baseW = max(640, min(7680, preset.width))
+        let baseH = max(480, min(4320, preset.height))
+        guard preset.hiDPI else {
+            return (baseW, baseH)
+        }
+        // Double logical dimensions for 2x Retina backing unless already > 4K UHD
+        let scaledW = baseW <= 3840 ? baseW * 2 : baseW
+        let scaledH = baseH <= 2160 ? baseH * 2 : baseH
+        return (min(7680, scaledW), min(4320, scaledH))
+    }
+
+    public static func deterministicSerial(for id: UUID) -> UInt32 {
+        var hash: UInt32 = 2166136261
+        for byte in id.uuidString.utf8 {
+            hash ^= UInt32(byte)
+            hash &*= 16777619
+        }
+        return hash == 0 ? 1 : hash
+    }
+
     public static func candidateModePairs(maxWidth: Int, maxHeight: Int, hiDPI: Bool) -> [(width: Int, height: Int)] {
         var pairs: [(width: Int, height: Int)] = [(maxWidth, maxHeight)]
         if hiDPI {
@@ -139,7 +162,7 @@ public final class VirtualDisplayService: @unchecked Sendable {
 
     // MARK: - ObjC Runtime Helpers
 
-    private func allocInitMode(modeClass: NSObject.Type, width: UInt, height: UInt, refreshRate: Double) -> AnyObject? {
+    private func allocInitMode(modeClass: NSObject.Type, width: UInt32, height: UInt32, refreshRate: Double) -> AnyObject? {
         let allocSel = NSSelectorFromString("alloc")
         guard let rawAlloc = (modeClass as AnyObject).perform(allocSel) else { return nil }
         let initSel = NSSelectorFromString("initWithWidth:height:refreshRate:")
@@ -147,7 +170,7 @@ public final class VirtualDisplayService: @unchecked Sendable {
             _ = rawAlloc.takeRetainedValue()
             return nil
         }
-        typealias InitFn = @convention(c) (UnsafeMutableRawPointer, Selector, UInt, UInt, Double) -> UnsafeMutableRawPointer?
+        typealias InitFn = @convention(c) (UnsafeMutableRawPointer, Selector, UInt32, UInt32, Double) -> UnsafeMutableRawPointer?
         let selfPtr = rawAlloc.toOpaque()
         guard let outPtr = unsafeBitCast(imp, to: InitFn.self)(selfPtr, initSel, width, height, refreshRate) else {
             return nil

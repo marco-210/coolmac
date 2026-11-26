@@ -33,6 +33,7 @@ public final class DisplayDDCService: @unchecked Sendable {
     }
 
     private var cachedEndpoints: [CGDirectDisplayID: IOAVServiceRef] = [:]
+    private var cachedMaxValues: [String: Int] = [:]
     private var pendingWrites: [String: DispatchWorkItem] = [:]
 
     public init() {
@@ -112,6 +113,7 @@ public final class DisplayDDCService: @unchecked Sendable {
     public func invalidateEndpointCache() {
         lock.lock()
         cachedEndpoints.removeAll()
+        cachedMaxValues.removeAll()
         lock.unlock()
     }
 
@@ -126,15 +128,17 @@ public final class DisplayDDCService: @unchecked Sendable {
         var unmatchedDisplays: [CGDirectDisplayID] = []
         var usedEndpointIndices = Set<Int>()
 
+        // Pass 1: exact vendor + model + non-zero serial
         for displayID in externalDisplayIDs {
             let vendor = CGDisplayVendorNumber(displayID)
             let model = CGDisplayModelNumber(displayID)
             let serial = CGDisplaySerialNumber(displayID)
 
-            if let idx = endpoints.enumerated().first(where: { idx, ep in
-                guard !usedEndpointIndices.contains(idx), let edid = ep.edid else { return false }
-                return edid.vendorID == vendor && edid.modelID == model && (serial == 0 || edid.serialNumber == serial)
-            })?.offset {
+            if serial != 0,
+               let idx = endpoints.enumerated().first(where: { idx, ep in
+                   guard !usedEndpointIndices.contains(idx), let edid = ep.edid else { return false }
+                   return edid.vendorID == vendor && edid.modelID == model && edid.serialNumber == serial
+               })?.offset {
                 usedEndpointIndices.insert(idx)
                 matched[displayID] = endpoints[idx].service
             } else {
@@ -142,10 +146,26 @@ public final class DisplayDDCService: @unchecked Sendable {
             }
         }
 
-        // Single-display fallback when EDID read didn't carry a matching serial
-        if unmatchedDisplays.count == 1,
+        // Pass 2: vendor + model (handles monitors where EDID serial byte field is 0 or macOS synthesized serial)
+        var stillUnmatched: [CGDirectDisplayID] = []
+        for displayID in unmatchedDisplays {
+            let vendor = CGDisplayVendorNumber(displayID)
+            let model = CGDisplayModelNumber(displayID)
+            if let idx = endpoints.enumerated().first(where: { idx, ep in
+                guard !usedEndpointIndices.contains(idx), let edid = ep.edid else { return false }
+                return edid.vendorID == vendor && edid.modelID == model
+            })?.offset {
+                usedEndpointIndices.insert(idx)
+                matched[displayID] = endpoints[idx].service
+            } else {
+                stillUnmatched.append(displayID)
+            }
+        }
+
+        // Pass 3: single-display fallback when EDID read didn't match metadata
+        if stillUnmatched.count == 1,
            let remainingIdx = (0..<endpoints.count).first(where: { !usedEndpointIndices.contains($0) }) {
-            matched[unmatchedDisplays[0]] = endpoints[remainingIdx].service
+            matched[stillUnmatched[0]] = endpoints[remainingIdx].service
         }
 
         lock.lock()
@@ -175,7 +195,9 @@ public final class DisplayDDCService: @unchecked Sendable {
             var propsRef: Unmanaged<CFMutableDictionary>?
             IORegistryEntryCreateCFProperties(svc, &propsRef, kCFAllocatorDefault, 0)
             let dict = (propsRef?.takeRetainedValue() as? [String: Any]) ?? [:]
-            guard (dict["Location"] as? String) == "External" else { continue }
+            if let location = dict["Location"] as? String, location == "Embedded" {
+                continue
+            }
             guard let avService = createSvc(kCFAllocatorDefault, svc)?.takeRetainedValue() else { continue }
 
             var edidBytes = [UInt8](repeating: 0, count: 128)
@@ -261,10 +283,36 @@ public final class DisplayDDCService: @unchecked Sendable {
                 return readI2C(avService, DDCPacketCodec.chipAddress, DDCPacketCodec.dataAddress, base, UInt32(buf.count))
             }
             if rKr == KERN_SUCCESS, let parsed = DDCPacketCodec.parseGetVCPReply(reply, expectedVCP: vcp.rawValue) {
+                // Many monitor firmwares return maxValue == 0xFFFF with result == 0x00 when a VCP (e.g. audio) is unsupported
+                if vcp != .inputSource && (parsed.maxValue >= 0xFFFF || parsed.maxValue <= 0) {
+                    return nil
+                }
+                if parsed.maxValue > 0 && parsed.maxValue < 0xFFFF {
+                    let key = "\(displayID)-\(vcp.rawValue)"
+                    lock.lock()
+                    cachedMaxValues[key] = parsed.maxValue
+                    lock.unlock()
+                }
                 return parsed
             }
         }
         return nil
+    }
+
+    public func writeVCPNormalizedPercent(
+        _ vcp: DDCVCPCode,
+        percent: Int,
+        for displayID: CGDirectDisplayID,
+        debounce: TimeInterval = 0.06,
+        completion: (@Sendable (Bool) -> Void)? = nil
+    ) {
+        let clampedPct = max(0, min(100, percent))
+        let key = "\(displayID)-\(vcp.rawValue)"
+        lock.lock()
+        let maxVal = cachedMaxValues[key] ?? 100
+        lock.unlock()
+        let scaled = UInt16(max(0, min(maxVal, Int(round(Double(clampedPct) / 100.0 * Double(maxVal))))))
+        writeVCP(vcp, value: scaled, for: displayID, debounce: debounce, completion: completion)
     }
 
     public func writeVCP(
