@@ -1164,6 +1164,8 @@ public struct BatteryTelemetryQuadGraphsView: View {
 
                 Spacer(minLength: 2)
 
+                let rangePillFill: Color = colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07)
+                let rangePillStroke: Color = colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.14)
                 Button {
                     let all = PowerGraphTimeRange.allCases
                     if let cur = all.firstIndex(of: viewModel.powerGraphTimeRange) {
@@ -1180,14 +1182,8 @@ public struct BatteryTelemetryQuadGraphsView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(
-                            Capsule()
-                                .fill(colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.07))
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.14), lineWidth: 1)
-                        )
+                        .background(Capsule().fill(rangePillFill))
+                        .overlay(Capsule().strokeBorder(rangePillStroke, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .fixedSize()

@@ -33,6 +33,8 @@ public final class DisplayDDCService: @unchecked Sendable {
     }
 
     private var cachedEndpoints: [CGDirectDisplayID: IOAVServiceRef] = [:]
+    private var cachedExternalDisplayIDs: [CGDirectDisplayID] = []
+    private var hasCachedEndpoints: Bool = false
     private var cachedMaxValues: [String: Int] = [:]
     private var pendingWrites: [String: DispatchWorkItem] = [:]
 
@@ -113,6 +115,8 @@ public final class DisplayDDCService: @unchecked Sendable {
     public func invalidateEndpointCache() {
         lock.lock()
         cachedEndpoints.removeAll()
+        cachedExternalDisplayIDs.removeAll()
+        hasCachedEndpoints = false
         cachedMaxValues.removeAll()
         lock.unlock()
     }
@@ -122,6 +126,15 @@ public final class DisplayDDCService: @unchecked Sendable {
             invalidateEndpointCache()
             return []
         }
+
+        let sortedIDs = externalDisplayIDs.sorted()
+        lock.lock()
+        if hasCachedEndpoints && cachedExternalDisplayIDs == sortedIDs {
+            let keys = Set(cachedEndpoints.keys)
+            lock.unlock()
+            return keys
+        }
+        lock.unlock()
 
         let endpoints = discoverExternalAVEndpoints()
         var matched: [CGDirectDisplayID: IOAVServiceRef] = [:]
@@ -170,6 +183,8 @@ public final class DisplayDDCService: @unchecked Sendable {
 
         lock.lock()
         cachedEndpoints = matched
+        cachedExternalDisplayIDs = externalDisplayIDs.sorted()
+        hasCachedEndpoints = true
         lock.unlock()
 
         return Set(matched.keys)

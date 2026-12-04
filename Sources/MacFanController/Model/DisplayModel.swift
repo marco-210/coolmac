@@ -285,6 +285,23 @@ public struct DisplayPerScreenSettings: Codable, Equatable, Sendable {
     }
 }
 
+public struct HiDPIBridgeOption: Identifiable, Equatable, Hashable, Sendable {
+    public let width: Int
+    public let height: Int
+    public let backingWidth: Int
+    public let backingHeight: Int
+
+    public init(width: Int, height: Int) {
+        self.width = max(640, min(3840, width))
+        self.height = max(480, min(2160, height))
+        self.backingWidth = self.width * 2
+        self.backingHeight = self.height * 2
+    }
+
+    public var id: String { "\(width)x\(height)" }
+    public var resolutionLabel: String { "\(width) × \(height)" }
+}
+
 public struct ManagedDisplayInfo: Identifiable, Equatable, Sendable {
     public let id: CGDirectDisplayID
     public var name: String
@@ -304,6 +321,10 @@ public struct ManagedDisplayInfo: Identifiable, Equatable, Sendable {
     public var isHiDPI: Bool
     public var backingScaleFactor: CGFloat
     public var rotationDegrees: Int
+
+    public var bridgedHiDPIWidth: Int?
+    public var bridgedHiDPIHeight: Int?
+    public var bridgedHiDPIRefreshRate: Double?
 
     public var supportsNativeBrightness: Bool
     public var supportsDDC: Bool
@@ -343,6 +364,9 @@ public struct ManagedDisplayInfo: Identifiable, Equatable, Sendable {
         isHiDPI: Bool = false,
         backingScaleFactor: CGFloat = 1.0,
         rotationDegrees: Int = 0,
+        bridgedHiDPIWidth: Int? = nil,
+        bridgedHiDPIHeight: Int? = nil,
+        bridgedHiDPIRefreshRate: Double? = nil,
         supportsNativeBrightness: Bool = false,
         supportsDDC: Bool = false,
         supportsXDRBoost: Bool = false,
@@ -377,6 +401,9 @@ public struct ManagedDisplayInfo: Identifiable, Equatable, Sendable {
         self.isHiDPI = isHiDPI
         self.backingScaleFactor = backingScaleFactor
         self.rotationDegrees = rotationDegrees
+        self.bridgedHiDPIWidth = bridgedHiDPIWidth
+        self.bridgedHiDPIHeight = bridgedHiDPIHeight
+        self.bridgedHiDPIRefreshRate = bridgedHiDPIRefreshRate
         self.supportsNativeBrightness = supportsNativeBrightness
         self.supportsDDC = supportsDDC
         self.supportsXDRBoost = supportsXDRBoost
@@ -395,6 +422,26 @@ public struct ManagedDisplayInfo: Identifiable, Equatable, Sendable {
         self.resolutionOptions = resolutionOptions
     }
 
+    public var isUsingHiDPIBridge: Bool {
+        bridgedHiDPIWidth != nil && bridgedHiDPIHeight != nil
+    }
+
+    public var effectiveLogicalWidth: Int {
+        bridgedHiDPIWidth ?? logicalWidth
+    }
+
+    public var effectiveLogicalHeight: Int {
+        bridgedHiDPIHeight ?? logicalHeight
+    }
+
+    public var effectiveRefreshRate: Double {
+        bridgedHiDPIRefreshRate ?? refreshRate
+    }
+
+    public var effectiveIsHiDPI: Bool {
+        isUsingHiDPIBridge || isHiDPI
+    }
+
     public var persistenceKey: String {
         "\(vendorID)-\(modelID)-\(serialNumber)-\(name)"
     }
@@ -406,8 +453,62 @@ public struct ManagedDisplayInfo: Identifiable, Equatable, Sendable {
     }
 
     public var activeResolutionSummary: String {
-        let hz = Int(round(refreshRate))
-        return "\(logicalWidth) × \(logicalHeight) @ \(hz)Hz"
+        let hz = Int(round(effectiveRefreshRate))
+        return "\(effectiveLogicalWidth) × \(effectiveLogicalHeight) @ \(hz)Hz"
+    }
+
+    /// High-resolution 2× HiDPI bridge presets matched to this external monitor's aspect ratio.
+    public var recommendedHiDPIBridgeOptions: [HiDPIBridgeOption] {
+        guard !isBuiltIn && !isVirtual else { return [] }
+        let maxW = max(logicalWidth, resolutionOptions.map(\.pixelWidth).max() ?? logicalWidth)
+        let maxH = max(logicalHeight, resolutionOptions.map(\.pixelHeight).max() ?? logicalHeight)
+        guard maxW >= 1280, maxH >= 720 else { return [] }
+
+        let aspect = Double(maxW) / Double(max(1, maxH))
+        var candidates: [(Int, Int)] = []
+        if abs(aspect - (16.0 / 9.0)) < 0.08 {
+            candidates = [
+                (2560, 1440),
+                (2048, 1152),
+                (1920, 1080),
+                (1600, 900)
+            ]
+        } else if abs(aspect - (16.0 / 10.0)) < 0.08 {
+            candidates = [
+                (2560, 1600),
+                (2048, 1280),
+                (1920, 1200),
+                (1680, 1050)
+            ]
+        } else if abs(aspect - (21.0 / 9.0)) < 0.12 {
+            candidates = [
+                (3440, 1440),
+                (2560, 1080)
+            ]
+        } else {
+            let cappedW = min(3840, maxW) & ~1
+            let cappedH = min(2160, maxH) & ~1
+            candidates = [
+                (cappedW, cappedH),
+                ((cappedW * 4 / 5) & ~1, (cappedH * 4 / 5) & ~1),
+                ((cappedW * 3 / 4) & ~1, (cappedH * 3 / 4) & ~1)
+            ]
+        }
+
+        // Only expose bridge targets up to native panel width (or 3840x2160) that aren't already native HiDPI
+        let limitW = max(2560, min(3840, maxW))
+        let limitH = max(1440, min(2160, maxH))
+        var seen = Set<String>()
+        var result: [HiDPIBridgeOption] = []
+        for (w, h) in candidates where w >= 1280 && h >= 720 && w <= limitW && h <= limitH {
+            let alreadyNativeHiDPI = resolutionOptions.contains {
+                $0.logicalWidth == w && $0.logicalHeight == h && $0.isHiDPI
+            }
+            if !alreadyNativeHiDPI && seen.insert("\(w)x\(h)").inserted {
+                result.append(HiDPIBridgeOption(width: w, height: h))
+            }
+        }
+        return result
     }
 
     public var primaryHardwareBrightnessPercent: Int? {

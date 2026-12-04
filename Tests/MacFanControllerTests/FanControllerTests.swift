@@ -271,17 +271,28 @@ final class FanControllerTests: XCTestCase {
 
         let manager = FanPresetManager.shared
 
-        let coldSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 40.0, category: .cpu)])
+        let coldSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 35.0, category: .cpu)])
         let coldRes = manager.evaluateTargetRPM(for: fan, snapshot: coldSnap, selection: .builtin(.balanced))
-        XCTAssertEqual(coldRes.targetRPM, 1000.0)
+        XCTAssertEqual(coldRes.targetRPM, 1800.0, accuracy: 1.0)
 
-        let hotSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 85.0, category: .cpu)])
+        let midSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 52.5, category: .cpu)])
+        let midRes = manager.evaluateTargetRPM(for: fan, snapshot: midSnap, selection: .builtin(.balanced))
+        XCTAssertEqual(midRes.targetRPM, 3400.0, accuracy: 1.0)
+
+        let hotSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 70.0, category: .cpu)])
         let hotRes = manager.evaluateTargetRPM(for: fan, snapshot: hotSnap, selection: .builtin(.balanced))
-        XCTAssertEqual(hotRes.targetRPM, 4200.0)
+        XCTAssertEqual(hotRes.targetRPM, 5000.0, accuracy: 1.0)
 
-        let turboSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 65.0, category: .cpu)])
+        let gpuHotSnap = TelemetrySnapshot(fans: [fan], sensors: [
+            ThermalSensor(id: "c", name: "C", temperature: 40.0, category: .cpu),
+            ThermalSensor(id: "g", name: "G", temperature: 70.0, category: .gpu)
+        ])
+        let gpuHotRes = manager.evaluateTargetRPM(for: fan, snapshot: gpuHotSnap, selection: .builtin(.balanced))
+        XCTAssertEqual(gpuHotRes.targetRPM, 5000.0, accuracy: 1.0)
+
+        let turboSnap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "c", name: "C", temperature: 60.0, category: .cpu)])
         let turboRes = manager.evaluateTargetRPM(for: fan, snapshot: turboSnap, selection: .builtin(.turbo))
-        XCTAssertEqual(turboRes.targetRPM, 4400.0)
+        XCTAssertEqual(turboRes.targetRPM, 5000.0, accuracy: 1.0)
     }
 
     func testPrivilegedWriterHelperResolution() {
@@ -348,10 +359,10 @@ final class FanControllerTests: XCTestCase {
             XCTAssertEqual(vm.sliderRPM(for: fan), Double(fan.maxRPM), accuracy: 0.5)
         }
 
-        // Selecting Silent must immediately sync both fan slider values to minRPM + 300
+        // Selecting Silent at <50°C must keep fan slider at or below minRPM (never minRPM + 300)
         vm.selectPreset(.builtin(.silent))
         for fan in vm.fans {
-            XCTAssertEqual(vm.sliderRPM(for: fan), Double(fan.minRPM + 300.0), accuracy: 0.5)
+            XCTAssertLessThanOrEqual(vm.sliderRPM(for: fan), Double(fan.minRPM) + 0.5)
         }
 
         // Menu bar display customization: percentage only, percentage + CPU, and empty-guard fallback
@@ -2569,5 +2580,1227 @@ final class FanControllerTests: XCTestCase {
         XCTAssertFalse(manager.mirrorPhysicalDisplayToVirtual(physicalID: 2, virtualPresetID: secondPreset.id))
         XCTAssertFalse(manager.virtualPresets[1].isEnabled)
         XCTAssertEqual(manager.lastStatusMessage, "Virtual display creation is unavailable on this system")
+    }
+
+    @MainActor
+    func testXDRInvisibleTriggerPlacementAndHighRefreshVirtualHiDPI() throws {
+        // 1. Virtual display 4K Studio Dummy must NOT double to 8K (7680x4320), while QHD doubles to 5K (5120x2880)
+        let fourKPreset = VirtualDisplayPresetConfig(name: "4K Studio Dummy", width: 3840, height: 2160, hiDPI: true)
+        let fourKDims = VirtualDisplayService.maxPixelDimensions(for: fourKPreset)
+        XCTAssertEqual(fourKDims.width, 3840)
+        XCTAssertEqual(fourKDims.height, 2160)
+
+        let qhdPairs = VirtualDisplayService.candidateModePairs(maxWidth: 5120, maxHeight: 2880, hiDPI: true)
+        XCTAssertTrue(qhdPairs.contains(where: { $0.width == 5120 && $0.height == 2880 }))
+        XCTAssertTrue(qhdPairs.contains(where: { $0.width == 3840 && $0.height == 2160 })) // 1920x1080 HiDPI
+        XCTAssertTrue(qhdPairs.contains(where: { $0.width == 3200 && $0.height == 1800 })) // 1600x900 HiDPI
+        XCTAssertTrue(qhdPairs.contains(where: { $0.width == 2560 && $0.height == 1440 })) // 1280x720 HiDPI
+
+        // 2. Virtual display refresh rate candidates preserve preferred first and include 144 / 120 / 60 Hz
+        let hz60 = VirtualDisplayService.candidateRefreshRates(preferred: 60.0)
+        XCTAssertEqual(hz60.first, 60.0)
+        XCTAssertTrue(hz60.contains(144.0))
+        XCTAssertTrue(hz60.contains(120.0))
+
+        let hz144 = VirtualDisplayService.candidateRefreshRates(preferred: 144.0)
+        XCTAssertEqual(hz144, [144.0, 120.0, 60.0])
+
+        // 3. XDR trigger placement never places an opaque pixel at top-left (minX, maxY - 1)
+        for screen in NSScreen.screens {
+            let placement = XDRBrightnessBoostService.triggerPlacement(for: screen)
+            let topLeft = NSPoint(x: screen.frame.minX, y: screen.frame.maxY - 1.0)
+            XCTAssertNotEqual(placement.origin, topLeft, "EDR trigger must never sit at top-left corner")
+            if let auxL = screen.auxiliaryTopLeftArea,
+               let auxR = screen.auxiliaryTopRightArea,
+               auxR.minX - auxL.maxX >= 4.0 {
+                XCTAssertTrue(placement.isNotchHidden)
+                XCTAssertGreaterThanOrEqual(placement.origin.x, auxL.maxX)
+                XCTAssertLessThanOrEqual(placement.origin.x, auxR.minX)
+                XCTAssertEqual(placement.origin.y, screen.frame.maxY - 1.0, accuracy: 0.01)
+                XCTAssertEqual(placement.alphaValue, 1.0, accuracy: 0.0001)
+            } else {
+                XCTAssertFalse(placement.isNotchHidden)
+                XCTAssertEqual(placement.origin.x, screen.frame.maxX - 1.0, accuracy: 0.01)
+                XCTAssertEqual(placement.origin.y, screen.frame.minY, accuracy: 0.01)
+                XCTAssertLessThanOrEqual(placement.alphaValue, 0.005)
+                XCTAssertGreaterThan(placement.alphaValue, 0.0)
+            }
+        }
+
+        // 4. Mirroring a 144Hz external monitor onto a virtual display matches 144Hz instead of locking to 60Hz
+        final class HighRefreshMockBackend: DisplayControlBackend {
+            var isVirtualDisplaySupported: Bool = true
+            var enabledPresets: [VirtualDisplayPresetConfig] = []
+            var mirrorCalls: [(CGDirectDisplayID, CGDirectDisplayID?)] = []
+            var activeVirtuals: [UUID: (id: CGDirectDisplayID, hz: Double)] = [:]
+
+            func fetchDisplays(
+                savedSettings: [String: DisplayPerScreenSettings],
+                activeVirtualIDs: Set<CGDirectDisplayID>,
+                queryDDC: Bool,
+                onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
+            ) -> [ManagedDisplayInfo] {
+                var list: [ManagedDisplayInfo] = [
+                    ManagedDisplayInfo(
+                        id: 2,
+                        name: "G27M2Pro",
+                        isBuiltIn: false,
+                        logicalWidth: 2560,
+                        logicalHeight: 1440,
+                        pixelWidth: 2560,
+                        pixelHeight: 1440,
+                        refreshRate: 144.0,
+                        supportsDDC: true,
+                        resolutionOptions: [
+                            DisplayResolutionOption(
+                                logicalWidth: 2560,
+                                logicalHeight: 1440,
+                                pixelWidth: 2560,
+                                pixelHeight: 1440,
+                                isHiDPI: false,
+                                modes: [
+                                    DisplayModeDescriptor(modeNumber: 1, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 144.0, isHiDPI: false),
+                                    DisplayModeDescriptor(modeNumber: 2, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 60.0, isHiDPI: false)
+                                ]
+                            )
+                        ]
+                    )
+                ]
+                for (_, info) in activeVirtuals {
+                    list.append(ManagedDisplayInfo(
+                        id: info.id,
+                        name: "QHD Retina Virtual",
+                        isVirtual: true,
+                        logicalWidth: 2560,
+                        logicalHeight: 1440,
+                        pixelWidth: 5120,
+                        pixelHeight: 2880,
+                        refreshRate: info.hz,
+                        isHiDPI: true,
+                        backingScaleFactor: 2.0
+                    ))
+                }
+                return list
+            }
+            func setNativeBrightness(_ brightness: Double, for displayID: CGDirectDisplayID) -> Bool { true }
+            func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {}
+            func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool { true }
+            func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool {
+                mirrorCalls.append((displayID, masterID))
+                return true
+            }
+            func setMainDisplay(_ displayID: CGDirectDisplayID) -> Bool { true }
+            func applyGamma(_ settings: DisplayPerScreenSettings, to displayID: CGDirectDisplayID) -> Bool { true }
+            func restoreAllColorTables() {}
+            func setXDRBoost(enabled: Bool, intensity: Double, for displayID: CGDirectDisplayID) {}
+            func disableAllXDRBoosts() {}
+            func setXDRSleepPaused(_ paused: Bool) {}
+            func enableVirtualDisplay(_ preset: VirtualDisplayPresetConfig) -> CGDirectDisplayID? {
+                enabledPresets.append(preset)
+                activeVirtuals[preset.id] = (901, preset.refreshRate)
+                return 901
+            }
+            func disableVirtualDisplay(presetID: UUID) { activeVirtuals.removeValue(forKey: presetID) }
+            func disableAllVirtualDisplays() { activeVirtuals.removeAll() }
+            func activeVirtualDisplayID(for presetID: UUID) -> CGDirectDisplayID? { activeVirtuals[presetID]?.id }
+            func allActiveVirtualDisplayIDs() -> Set<CGDirectDisplayID> { Set(activeVirtuals.values.map(\.id)) }
+        }
+
+        let suiteName = "com.coolmac.tests.highhz.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let backend = HighRefreshMockBackend()
+        let manager = DisplayControlManager(
+            backend: backend,
+            userDefaults: defaults,
+            observeSystemNotifications: false,
+            autoLoadDisplays: true
+        )
+
+        let qhdPreset = try XCTUnwrap(manager.virtualPresets.first(where: { $0.width == 2560 && $0.height == 1440 }))
+        XCTAssertEqual(qhdPreset.refreshRate, 60.0)
+
+        XCTAssertTrue(manager.mirrorPhysicalDisplayToVirtual(physicalID: 2, virtualPresetID: qhdPreset.id))
+        XCTAssertEqual(backend.enabledPresets.last?.refreshRate ?? 0, 144.0, accuracy: 0.1)
+        let updatedQHD = try XCTUnwrap(manager.virtualPresets.first(where: { $0.id == qhdPreset.id }))
+        XCTAssertEqual(updatedQHD.refreshRate, 144.0, accuracy: 0.1)
+        XCTAssertEqual(backend.mirrorCalls.last?.0, 2)
+        XCTAssertEqual(backend.mirrorCalls.last?.1, 901)
+        XCTAssertTrue(manager.lastStatusMessage?.contains("144 Hz") == true)
+
+        // Switching virtual preset refresh rate while active recreates and re-mirrors
+        manager.setVirtualDisplayRefreshRate(120.0, for: qhdPreset.id)
+        XCTAssertEqual(backend.enabledPresets.last?.refreshRate ?? 0, 120.0, accuracy: 0.1)
+        XCTAssertEqual(backend.mirrorCalls.last?.0, 2)
+        XCTAssertEqual(backend.mirrorCalls.last?.1, 901)
+    }
+
+    @MainActor
+    func testMirrorPreservesActiveRefreshRateAndFourKHiDPIFallbackAndName() throws {
+        final class EdgeCaseMirrorBackend: DisplayControlBackend {
+            var isVirtualDisplaySupported: Bool = true
+            var physicalHz: Double = 60.0
+            var physicalMirrorMaster: CGDirectDisplayID? = nil
+            var virtualHz: Double = 60.0
+            var appliedModes: [(CGDirectDisplayID, DisplayModeDescriptor)] = []
+            var activeVirtuals: [UUID: CGDirectDisplayID] = [:]
+
+            func fetchDisplays(
+                savedSettings: [String: DisplayPerScreenSettings],
+                activeVirtualIDs: Set<CGDirectDisplayID>,
+                queryDDC: Bool,
+                onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
+            ) -> [ManagedDisplayInfo] {
+                var list: [ManagedDisplayInfo] = [
+                    ManagedDisplayInfo(
+                        id: 2,
+                        name: physicalMirrorMaster == nil ? "G27M2Pro" : "External Display 2",
+                        isBuiltIn: false,
+                        mirrorMasterID: physicalMirrorMaster,
+                        logicalWidth: 2560,
+                        logicalHeight: 1440,
+                        pixelWidth: 2560,
+                        pixelHeight: 1440,
+                        refreshRate: physicalHz,
+                        supportsDDC: true,
+                        resolutionOptions: [
+                            DisplayResolutionOption(
+                                logicalWidth: 2560,
+                                logicalHeight: 1440,
+                                pixelWidth: 2560,
+                                pixelHeight: 1440,
+                                isHiDPI: false,
+                                modes: [
+                                    DisplayModeDescriptor(modeNumber: 1, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 144.0, isHiDPI: false),
+                                    DisplayModeDescriptor(modeNumber: 2, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 60.0, isHiDPI: false)
+                                ]
+                            )
+                        ]
+                    )
+                ]
+                for (_, vid) in activeVirtuals {
+                    list.append(ManagedDisplayInfo(
+                        id: vid,
+                        name: "4K Studio Dummy",
+                        isVirtual: true,
+                        logicalWidth: 3840,
+                        logicalHeight: 2160,
+                        pixelWidth: 3840,
+                        pixelHeight: 2160,
+                        refreshRate: virtualHz,
+                        isHiDPI: false,
+                        backingScaleFactor: 1.0,
+                        resolutionOptions: [
+                            DisplayResolutionOption(
+                                logicalWidth: 3840,
+                                logicalHeight: 2160,
+                                pixelWidth: 3840,
+                                pixelHeight: 2160,
+                                isHiDPI: false,
+                                modes: [
+                                    DisplayModeDescriptor(modeNumber: 10, logicalWidth: 3840, logicalHeight: 2160, pixelWidth: 3840, pixelHeight: 2160, refreshRate: 144.0, isHiDPI: false),
+                                    DisplayModeDescriptor(modeNumber: 11, logicalWidth: 3840, logicalHeight: 2160, pixelWidth: 3840, pixelHeight: 2160, refreshRate: 60.0, isHiDPI: false)
+                                ]
+                            ),
+                            DisplayResolutionOption(
+                                logicalWidth: 1920,
+                                logicalHeight: 1080,
+                                pixelWidth: 3840,
+                                pixelHeight: 2160,
+                                isHiDPI: true,
+                                modes: [
+                                    DisplayModeDescriptor(modeNumber: 20, logicalWidth: 1920, logicalHeight: 1080, pixelWidth: 3840, pixelHeight: 2160, refreshRate: 144.0, isHiDPI: true),
+                                    DisplayModeDescriptor(modeNumber: 21, logicalWidth: 1920, logicalHeight: 1080, pixelWidth: 3840, pixelHeight: 2160, refreshRate: 60.0, isHiDPI: true)
+                                ]
+                            )
+                        ]
+                    ))
+                }
+                return list
+            }
+            func setNativeBrightness(_ brightness: Double, for displayID: CGDirectDisplayID) -> Bool { true }
+            func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {}
+            func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool {
+                appliedModes.append((displayID, mode))
+                virtualHz = mode.refreshRate
+                return true
+            }
+            func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool {
+                physicalMirrorMaster = masterID
+                return true
+            }
+            func setMainDisplay(_ displayID: CGDirectDisplayID) -> Bool { true }
+            func applyGamma(_ settings: DisplayPerScreenSettings, to displayID: CGDirectDisplayID) -> Bool { true }
+            func restoreAllColorTables() {}
+            func setXDRBoost(enabled: Bool, intensity: Double, for displayID: CGDirectDisplayID) {}
+            func disableAllXDRBoosts() {}
+            func setXDRSleepPaused(_ paused: Bool) {}
+            func enableVirtualDisplay(_ preset: VirtualDisplayPresetConfig) -> CGDirectDisplayID? {
+                activeVirtuals[preset.id] = 902
+                return 902
+            }
+            func disableVirtualDisplay(presetID: UUID) { activeVirtuals.removeValue(forKey: presetID) }
+            func disableAllVirtualDisplays() { activeVirtuals.removeAll() }
+            func activeVirtualDisplayID(for presetID: UUID) -> CGDirectDisplayID? { activeVirtuals[presetID] }
+            func allActiveVirtualDisplayIDs() -> Set<CGDirectDisplayID> { Set(activeVirtuals.values) }
+        }
+
+        let suiteName = "com.coolmac.tests.edgemirror.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let backend = EdgeCaseMirrorBackend()
+        let manager = DisplayControlManager(
+            backend: backend,
+            userDefaults: defaults,
+            observeSystemNotifications: false,
+            autoLoadDisplays: true
+        )
+
+        let fourKPreset = try XCTUnwrap(manager.virtualPresets.first(where: { $0.width == 3840 && $0.height == 2160 }))
+
+        // 1. When physical monitor is intentionally set to 60 Hz (unmirrored), mirroring preserves 60 Hz
+        //    and preserves physical display name ("G27M2Pro") even while mirror slave has no NSScreen
+        XCTAssertTrue(manager.mirrorPhysicalDisplayToVirtual(physicalID: 2, virtualPresetID: fourKPreset.id))
+        XCTAssertEqual(manager.virtualPresets.first(where: { $0.id == fourKPreset.id })?.refreshRate ?? 0, 60.0, accuracy: 0.1)
+        XCTAssertEqual(manager.displays.first(where: { $0.id == 2 })?.name, "G27M2Pro")
+
+        // 2. When physical monitor is currently throttled by a 60 Hz mirror, re-mirroring recovers max 144 Hz
+        //    and prefers HiDPI fallback mode (1920x1080 HiDPI) instead of 3840x2160 1x
+        backend.virtualHz = 60.0
+        XCTAssertTrue(manager.mirrorPhysicalDisplayToVirtual(physicalID: 2, virtualPresetID: fourKPreset.id))
+        XCTAssertEqual(manager.virtualPresets.first(where: { $0.id == fourKPreset.id })?.refreshRate ?? 0, 144.0, accuracy: 0.1)
+        let applied = try XCTUnwrap(backend.appliedModes.last?.1)
+        XCTAssertTrue(applied.isHiDPI)
+        XCTAssertEqual(applied.logicalWidth, 1920)
+        XCTAssertEqual(applied.refreshRate, 144.0, accuracy: 0.1)
+    }
+
+    @MainActor
+    func testSimpleResolutionAndRefreshRatePickersPreservePairedSetting() throws {
+        final class SimplePickerBackend: DisplayControlBackend {
+            var isVirtualDisplaySupported: Bool = true
+            var currentW: Int = 2560
+            var currentH: Int = 1440
+            var currentHiDPI: Bool = false
+            var currentHz: Double = 144.0
+
+            func fetchDisplays(
+                savedSettings: [String: DisplayPerScreenSettings],
+                activeVirtualIDs: Set<CGDirectDisplayID>,
+                queryDDC: Bool,
+                onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
+            ) -> [ManagedDisplayInfo] {
+                let opts = [
+                    DisplayResolutionOption(
+                        logicalWidth: 2560,
+                        logicalHeight: 1440,
+                        pixelWidth: 2560,
+                        pixelHeight: 1440,
+                        isHiDPI: false,
+                        modes: [
+                            DisplayModeDescriptor(modeNumber: 1, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 144.0, isHiDPI: false),
+                            DisplayModeDescriptor(modeNumber: 2, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 120.0, isHiDPI: false),
+                            DisplayModeDescriptor(modeNumber: 3, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 60.0, isHiDPI: false)
+                        ]
+                    ),
+                    DisplayResolutionOption(
+                        logicalWidth: 1920,
+                        logicalHeight: 1080,
+                        pixelWidth: 1920,
+                        pixelHeight: 1080,
+                        isHiDPI: false,
+                        modes: [
+                            DisplayModeDescriptor(modeNumber: 4, logicalWidth: 1920, logicalHeight: 1080, pixelWidth: 1920, pixelHeight: 1080, refreshRate: 144.0, isHiDPI: false),
+                            DisplayModeDescriptor(modeNumber: 5, logicalWidth: 1920, logicalHeight: 1080, pixelWidth: 1920, pixelHeight: 1080, refreshRate: 60.0, isHiDPI: false)
+                        ]
+                    )
+                ]
+                return [
+                    ManagedDisplayInfo(
+                        id: 2,
+                        name: "G27M2Pro",
+                        logicalWidth: currentW,
+                        logicalHeight: currentH,
+                        pixelWidth: currentW,
+                        pixelHeight: currentH,
+                        refreshRate: currentHz,
+                        isHiDPI: currentHiDPI,
+                        resolutionOptions: opts
+                    )
+                ]
+            }
+            func setNativeBrightness(_ brightness: Double, for displayID: CGDirectDisplayID) -> Bool { true }
+            func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {}
+            func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool {
+                currentW = mode.logicalWidth
+                currentH = mode.logicalHeight
+                currentHiDPI = mode.isHiDPI
+                currentHz = mode.refreshRate
+                return true
+            }
+            func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool { true }
+            func setMainDisplay(_ displayID: CGDirectDisplayID) -> Bool { true }
+            func applyGamma(_ settings: DisplayPerScreenSettings, to displayID: CGDirectDisplayID) -> Bool { true }
+            func restoreAllColorTables() {}
+            func setXDRBoost(enabled: Bool, intensity: Double, for displayID: CGDirectDisplayID) {}
+            func disableAllXDRBoosts() {}
+            func setXDRSleepPaused(_ paused: Bool) {}
+            func enableVirtualDisplay(_ preset: VirtualDisplayPresetConfig) -> CGDirectDisplayID? { nil }
+            func disableVirtualDisplay(presetID: UUID) {}
+            func disableAllVirtualDisplays() {}
+            func activeVirtualDisplayID(for presetID: UUID) -> CGDirectDisplayID? { nil }
+            func allActiveVirtualDisplayIDs() -> Set<CGDirectDisplayID> { [] }
+        }
+
+        let suiteName = "com.coolmac.tests.simplepicker.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = DisplayControlManager(
+            backend: SimplePickerBackend(),
+            userDefaults: defaults,
+            observeSystemNotifications: false,
+            autoLoadDisplays: true
+        )
+
+        let fhdOption = try XCTUnwrap(manager.displays[0].resolutionOptions.first(where: { $0.logicalWidth == 1920 }))
+        XCTAssertTrue(manager.setResolutionOption(fhdOption, for: 2))
+        XCTAssertEqual(manager.displays[0].logicalWidth, 1920)
+        XCTAssertEqual(manager.displays[0].logicalHeight, 1080)
+        XCTAssertEqual(manager.displays[0].refreshRate, 144.0, accuracy: 0.1)
+
+        XCTAssertTrue(manager.setRefreshRate(60.0, for: 2))
+        XCTAssertEqual(manager.displays[0].logicalWidth, 1920)
+        XCTAssertEqual(manager.displays[0].logicalHeight, 1080)
+        XCTAssertEqual(manager.displays[0].refreshRate, 60.0, accuracy: 0.1)
+
+        let rates = manager.availableRefreshModes(for: manager.displays[0]).map { Int(round($0.refreshRate)) }
+        XCTAssertEqual(rates, [144, 60])
+    }
+
+    @MainActor
+    func testSeamlessHighResHiDPIBridgeResolutionAndRefreshRateSwitching() throws {
+        final class HiDPIBridgeMockBackend: DisplayControlBackend {
+            var isVirtualDisplaySupported: Bool = true
+            var activeBridges: [CGDirectDisplayID: (id: CGDirectDisplayID, w: Int, h: Int, hz: Double)] = [:]
+            var mirrorMaster: [CGDirectDisplayID: CGDirectDisplayID] = [:]
+            var nativeW: Int = 2560
+            var nativeH: Int = 1440
+            var nativeHz: Double = 144.0
+
+            func fetchDisplays(
+                savedSettings: [String: DisplayPerScreenSettings],
+                activeVirtualIDs: Set<CGDirectDisplayID>,
+                queryDDC: Bool,
+                onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
+            ) -> [ManagedDisplayInfo] {
+                let opts = [
+                    DisplayResolutionOption(
+                        logicalWidth: 2560,
+                        logicalHeight: 1440,
+                        pixelWidth: 2560,
+                        pixelHeight: 1440,
+                        isHiDPI: false,
+                        modes: [
+                            DisplayModeDescriptor(modeNumber: 1, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 144.0, isHiDPI: false),
+                            DisplayModeDescriptor(modeNumber: 2, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 120.0, isHiDPI: false),
+                            DisplayModeDescriptor(modeNumber: 3, logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 60.0, isHiDPI: false)
+                        ]
+                    ),
+                    DisplayResolutionOption(
+                        logicalWidth: 1280,
+                        logicalHeight: 720,
+                        pixelWidth: 2560,
+                        pixelHeight: 1440,
+                        isHiDPI: true,
+                        modes: [
+                            DisplayModeDescriptor(modeNumber: 4, logicalWidth: 1280, logicalHeight: 720, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 144.0, isHiDPI: true)
+                        ]
+                    )
+                ]
+                let bridge = activeBridges[2]
+                let isMirroredToBridge = (bridge != nil && mirrorMaster[2] == bridge?.id)
+                return [
+                    ManagedDisplayInfo(
+                        id: 2,
+                        name: "G27M2Pro",
+                        mirrorMasterID: mirrorMaster[2],
+                        logicalWidth: nativeW,
+                        logicalHeight: nativeH,
+                        pixelWidth: nativeW,
+                        pixelHeight: nativeH,
+                        refreshRate: nativeHz,
+                        isHiDPI: false,
+                        bridgedHiDPIWidth: isMirroredToBridge ? bridge?.w : nil,
+                        bridgedHiDPIHeight: isMirroredToBridge ? bridge?.h : nil,
+                        bridgedHiDPIRefreshRate: isMirroredToBridge ? bridge?.hz : nil,
+                        supportsDDC: true,
+                        resolutionOptions: opts
+                    )
+                ]
+            }
+            func setNativeBrightness(_ brightness: Double, for displayID: CGDirectDisplayID) -> Bool { true }
+            func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {}
+            func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool {
+                nativeW = mode.logicalWidth
+                nativeH = mode.logicalHeight
+                nativeHz = mode.refreshRate
+                return true
+            }
+            func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool {
+                if let masterID {
+                    mirrorMaster[displayID] = masterID
+                } else {
+                    mirrorMaster.removeValue(forKey: displayID)
+                }
+                return true
+            }
+            func setMainDisplay(_ displayID: CGDirectDisplayID) -> Bool { true }
+            func applyGamma(_ settings: DisplayPerScreenSettings, to displayID: CGDirectDisplayID) -> Bool { true }
+            func restoreAllColorTables() {}
+            func setXDRBoost(enabled: Bool, intensity: Double, for displayID: CGDirectDisplayID) {}
+            func disableAllXDRBoosts() {}
+            func setXDRSleepPaused(_ paused: Bool) {}
+            func enableVirtualDisplay(_ preset: VirtualDisplayPresetConfig) -> CGDirectDisplayID? { nil }
+            func disableVirtualDisplay(presetID: UUID) {}
+            func disableAllVirtualDisplays() { activeBridges.removeAll() }
+            func activeVirtualDisplayID(for presetID: UUID) -> CGDirectDisplayID? { nil }
+            func allActiveVirtualDisplayIDs() -> Set<CGDirectDisplayID> { [] }
+            func enableHiDPIBridge(
+                for physicalID: CGDirectDisplayID,
+                width: Int,
+                height: Int,
+                maxBackingWidth: Int,
+                maxBackingHeight: Int,
+                refreshRate: Double,
+                name: String
+            ) -> CGDirectDisplayID? {
+                let bridgeID: CGDirectDisplayID = activeBridges[physicalID]?.id ?? 950
+                activeBridges[physicalID] = (bridgeID, width, height, refreshRate)
+                return bridgeID
+            }
+            func disableHiDPIBridge(for physicalID: CGDirectDisplayID) {
+                activeBridges.removeValue(forKey: physicalID)
+            }
+            func activeHiDPIBridgeID(for physicalID: CGDirectDisplayID) -> CGDirectDisplayID? {
+                activeBridges[physicalID]?.id
+            }
+        }
+
+        let suiteName = "com.coolmac.tests.hidpibridge.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let backend = HiDPIBridgeMockBackend()
+        let manager = DisplayControlManager(
+            backend: backend,
+            userDefaults: defaults,
+            observeSystemNotifications: false,
+            autoLoadDisplays: true
+        )
+
+        // 1. Recommended HiDPI bridge presets for 16:9 2560x1440 monitor exclude 1280x720 (native HiDPI)
+        let recommended = manager.displays[0].recommendedHiDPIBridgeOptions.map(\.id)
+        XCTAssertEqual(recommended, ["2560x1440", "2048x1152", "1920x1080", "1600x900"])
+
+        // 2. Selecting 1920x1080 HiDPI automatically activates bridge + mirror at 144Hz
+        XCTAssertTrue(manager.setHiDPIBridgeResolution(width: 1920, height: 1080, for: 2))
+        XCTAssertTrue(manager.displays[0].isUsingHiDPIBridge)
+        XCTAssertTrue(manager.displays[0].effectiveIsHiDPI)
+        XCTAssertEqual(manager.displays[0].effectiveLogicalWidth, 1920)
+        XCTAssertEqual(manager.displays[0].effectiveLogicalHeight, 1080)
+        XCTAssertEqual(manager.displays[0].effectiveRefreshRate, 144.0, accuracy: 0.1)
+
+        // 3. Changing refresh rate while bridged preserves 1920x1080 HiDPI and updates bridge to 120Hz
+        XCTAssertTrue(manager.setRefreshRate(120.0, for: 2))
+        XCTAssertEqual(manager.displays[0].effectiveLogicalWidth, 1920)
+        XCTAssertEqual(manager.displays[0].effectiveLogicalHeight, 1080)
+        XCTAssertEqual(manager.displays[0].effectiveRefreshRate, 120.0, accuracy: 0.1)
+
+        // 4. Switching back to a native display mode cleanly unmirrors and tears down the bridge
+        let nativeQHD = try XCTUnwrap(manager.displays[0].resolutionOptions.first(where: { $0.logicalWidth == 2560 }))
+        XCTAssertTrue(manager.setResolutionOption(nativeQHD, for: 2))
+        XCTAssertFalse(manager.displays[0].isUsingHiDPIBridge)
+        XCTAssertNil(backend.activeBridges[2])
+        XCTAssertNil(backend.mirrorMaster[2])
+        XCTAssertEqual(manager.displays[0].logicalWidth, 2560)
+        XCTAssertEqual(manager.displays[0].refreshRate, 120.0, accuracy: 0.1)
+
+        // 5. restoreNativeResolution also cleans up active HiDPI bridge
+        XCTAssertTrue(manager.setHiDPIBridgeResolution(width: 2560, height: 1440, for: 2))
+        XCTAssertTrue(manager.displays[0].isUsingHiDPIBridge)
+        XCTAssertTrue(manager.restoreNativeResolution(for: 2))
+        XCTAssertFalse(manager.displays[0].isUsingHiDPIBridge)
+        XCTAssertNil(backend.activeBridges[2])
+        XCTAssertNil(backend.mirrorMaster[2])
+    }
+
+    @MainActor
+    func testXDRAndGammaReapplyOnRefreshWakeAndLutDrift() throws {
+        final class XDRPersistenceBackend: DisplayControlBackend {
+            var isVirtualDisplaySupported: Bool = true
+            var xdrApplyCount: Int = 0
+            var gammaApplyCount: Int = 0
+            var simulatedTopRed: Float = 1.0
+
+            func fetchDisplays(
+                savedSettings: [String: DisplayPerScreenSettings],
+                activeVirtualIDs: Set<CGDirectDisplayID>,
+                queryDDC: Bool,
+                onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
+            ) -> [ManagedDisplayInfo] {
+                let sig = "1552-41038-1-Built-in Retina Display"
+                let s = savedSettings[sig] ?? DisplayPerScreenSettings()
+                return [
+                    ManagedDisplayInfo(
+                        id: 1,
+                        name: "Built-in Retina Display",
+                        vendorID: 1552,
+                        modelID: 41038,
+                        serialNumber: 1,
+                        isBuiltIn: true,
+                        isMain: true,
+                        supportsNativeBrightness: true,
+                        supportsXDRBoost: true,
+                        maxPotentialEDRHeadroom: 16.0,
+                        softwareBrightness: s.softwareBrightness,
+                        colorWarmth: s.colorWarmth,
+                        xdrBoostEnabled: s.xdrBoostEnabled,
+                        xdrBoostIntensity: s.xdrBoostIntensity
+                    )
+                ]
+            }
+            func setNativeBrightness(_ brightness: Double, for displayID: CGDirectDisplayID) -> Bool { true }
+            func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {}
+            func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool { true }
+            func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool { true }
+            func setMainDisplay(_ displayID: CGDirectDisplayID) -> Bool { true }
+            func applyGamma(_ settings: DisplayPerScreenSettings, to displayID: CGDirectDisplayID) -> Bool {
+                gammaApplyCount += 1
+                simulatedTopRed = Float(settings.softwareBrightness * settings.xdrBoostGain)
+                return true
+            }
+            func restoreAllColorTables() { simulatedTopRed = 1.0 }
+            func gammaTableTopRed(for displayID: CGDirectDisplayID) -> Float? { simulatedTopRed }
+            func setXDRBoost(enabled: Bool, intensity: Double, for displayID: CGDirectDisplayID) {
+                if enabled { xdrApplyCount += 1 }
+            }
+            func disableAllXDRBoosts() {}
+            func setXDRSleepPaused(_ paused: Bool) {}
+            func enableVirtualDisplay(_ preset: VirtualDisplayPresetConfig) -> CGDirectDisplayID? { nil }
+            func disableVirtualDisplay(presetID: UUID) {}
+            func disableAllVirtualDisplays() {}
+            func activeVirtualDisplayID(for presetID: UUID) -> CGDirectDisplayID? { nil }
+            func allActiveVirtualDisplayIDs() -> Set<CGDirectDisplayID> { [] }
+        }
+
+        let suiteName = "com.coolmac.tests.xdrreapply.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let backend = XDRPersistenceBackend()
+        let manager = DisplayControlManager(
+            backend: backend,
+            userDefaults: defaults,
+            observeSystemNotifications: false,
+            autoLoadDisplays: true
+        )
+        defer { manager.cleanupOnTermination() }
+
+        manager.setXDRBoost(enabled: true, intensity: 1.0, for: 1)
+        let afterEnableXDR = backend.xdrApplyCount
+        let afterEnableGamma = backend.gammaApplyCount
+        XCTAssertEqual(backend.simulatedTopRed, 2.0, accuracy: 0.01)
+
+        // Screen reconfiguration (didChangeScreenParametersNotification) must re-assert XDR & gamma
+        manager.refreshDisplays(queryDDC: false)
+        XCTAssertGreaterThan(backend.xdrApplyCount, afterEnableXDR)
+        XCTAssertGreaterThan(backend.gammaApplyCount, afterEnableGamma)
+
+        // Wake from sleep must re-assert XDR & gamma
+        let beforeWakeGamma = backend.gammaApplyCount
+        manager.handleScreenSleep(true)
+        backend.simulatedTopRed = 1.0
+        manager.handleScreenSleep(false)
+        XCTAssertGreaterThan(backend.gammaApplyCount, beforeWakeGamma)
+        XCTAssertEqual(backend.simulatedTopRed, 2.0, accuracy: 0.01)
+    }
+
+    func testDefaultCustomPresetsRemovedAndSilentBalancedOrdering() throws {
+        let suiteName = "com.coolmac.tests.presetcleanup.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // 1. Seed legacy Gaming Performance & Studio Recording and verify they are removed
+        let legacy = [
+            CustomCurvePreset(name: "Gaming Performance", sensorBinding: .gpuPeak),
+            CustomCurvePreset(name: "Studio Recording", sensorBinding: .cpuAverage),
+            CustomCurvePreset(name: "My Custom Curve", sensorBinding: .cpuAverage)
+        ]
+        defaults.set(try JSONEncoder().encode(legacy), forKey: "com.coolmac.customPresets.v1")
+
+        let manager = FanPresetManager(userDefaults: defaults)
+        XCTAssertEqual(manager.customPresets.map(\.name), ["My Custom Curve"])
+
+        // 2. Verify Silent <= Balanced <= Turbo ordering at idle (36°C) and moderate load (60°C)
+        let fan = FanInfo(id: 0, name: "Fan", currentRPM: 2317, minRPM: 2317, maxRPM: 6800, targetRPM: 2317, mode: .auto)
+        for temp in [36.0, 60.0] {
+            let snap = TelemetrySnapshot(fans: [fan], sensors: [ThermalSensor(id: "cpu", name: "CPU", temperature: temp, category: .cpu)])
+            let silent = manager.evaluateTargetRPM(for: fan, snapshot: snap, selection: .builtin(.silent))
+            let balanced = manager.evaluateTargetRPM(for: fan, snapshot: snap, selection: .builtin(.balanced))
+            let turbo = manager.evaluateTargetRPM(for: fan, snapshot: snap, selection: .builtin(.turbo))
+            XCTAssertLessThanOrEqual(silent.targetRPM, balanced.targetRPM)
+            XCTAssertLessThanOrEqual(balanced.targetRPM, turbo.targetRPM)
+        }
+    }
+
+    @MainActor
+    func testXDRSleepLockScreenSuspensionAndEDRHeadroomClamping() throws {
+        // 1. LiveDisplayControlBackend.resolvedGammaSettings headroom & lock-screen clamping
+        let fullBoost = DisplayPerScreenSettings(
+            softwareBrightness: 1.0,
+            colorWarmth: 0.0,
+            xdrBoostEnabled: true,
+            xdrBoostIntensity: 1.0
+        )
+
+        // Built-in baseline 1.20x before EDR engages must hold LUT gain at 1.0 (prevent clipping)
+        let baselineBuiltIn = LiveDisplayControlBackend.resolvedGammaSettings(
+            fullBoost,
+            isBuiltIn: true,
+            currentEDRHeadroom: 1.20,
+            maxPotentialEDRHeadroom: 16.0,
+            isScreenLocked: false,
+            isScreenSleeping: false,
+            isXDRTriggerActive: true
+        )
+        XCTAssertFalse(baselineBuiltIn.xdrBoostEnabled)
+        XCTAssertEqual(baselineBuiltIn.xdrBoostGain, 1.0, accuracy: 0.001)
+
+        // External SDR/HDR at 1.0x headroom must hold LUT gain at 1.0
+        let externalSDR = LiveDisplayControlBackend.resolvedGammaSettings(
+            fullBoost,
+            isBuiltIn: false,
+            currentEDRHeadroom: 1.0,
+            maxPotentialEDRHeadroom: 1.6,
+            isScreenLocked: false,
+            isScreenSleeping: false,
+            isXDRTriggerActive: true
+        )
+        XCTAssertFalse(externalSDR.xdrBoostEnabled)
+        XCTAssertEqual(externalSDR.xdrBoostGain, 1.0, accuracy: 0.001)
+
+        // Active 1.65x headroom clamps requested 2.0x boost down to 1.65x
+        let partialHeadroom = LiveDisplayControlBackend.resolvedGammaSettings(
+            fullBoost,
+            isBuiltIn: true,
+            currentEDRHeadroom: 1.65,
+            maxPotentialEDRHeadroom: 16.0,
+            isScreenLocked: false,
+            isScreenSleeping: false,
+            isXDRTriggerActive: true
+        )
+        XCTAssertTrue(partialHeadroom.xdrBoostEnabled)
+        XCTAssertEqual(partialHeadroom.xdrBoostGain, 1.65, accuracy: 0.001)
+
+        // Full 10.8x headroom allows full 2.0x boost
+        let ampleHeadroom = LiveDisplayControlBackend.resolvedGammaSettings(
+            fullBoost,
+            isBuiltIn: true,
+            currentEDRHeadroom: 10.8,
+            maxPotentialEDRHeadroom: 16.0,
+            isScreenLocked: false,
+            isScreenSleeping: false,
+            isXDRTriggerActive: true
+        )
+        XCTAssertTrue(ampleHeadroom.xdrBoostEnabled)
+        XCTAssertEqual(ampleHeadroom.xdrBoostGain, 2.0, accuracy: 0.001)
+
+        // Locked or sleeping preserves software dimming & warmth while stripping > 1.0 XDR gain
+        let dimmedBoost = DisplayPerScreenSettings(
+            softwareBrightness: 0.7,
+            colorWarmth: 0.4,
+            xdrBoostEnabled: true,
+            xdrBoostIntensity: 1.0
+        )
+        let lockedDimmed = LiveDisplayControlBackend.resolvedGammaSettings(
+            dimmedBoost,
+            isBuiltIn: true,
+            currentEDRHeadroom: 10.8,
+            maxPotentialEDRHeadroom: 16.0,
+            isScreenLocked: true,
+            isScreenSleeping: false,
+            isXDRTriggerActive: true
+        )
+        XCTAssertFalse(lockedDimmed.xdrBoostEnabled)
+        XCTAssertEqual(lockedDimmed.softwareBrightness, 0.7, accuracy: 0.001)
+        XCTAssertEqual(lockedDimmed.colorWarmth, 0.4, accuracy: 0.001)
+        XCTAssertEqual(lockedDimmed.xdrBoostGain, 1.0, accuracy: 0.001)
+
+        // 2. DisplayControlManager sleep -> wake-to-lockscreen -> unlock flow
+        final class LockAwareXDRBackend: DisplayControlBackend {
+            var isVirtualDisplaySupported: Bool = true
+            var isScreenLocked: Bool = false
+            var xdrPaused: Bool = false
+            var simulatedCurEDR: Double = 8.0
+            var simulatedTopRed: Float = 1.0
+            var xdrEnableCount: Int = 0
+
+            func fetchDisplays(
+                savedSettings: [String: DisplayPerScreenSettings],
+                activeVirtualIDs: Set<CGDirectDisplayID>,
+                queryDDC: Bool,
+                onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
+            ) -> [ManagedDisplayInfo] {
+                let sig = "1552-41038-1-Built-in Retina Display"
+                let s = savedSettings[sig] ?? DisplayPerScreenSettings()
+                return [
+                    ManagedDisplayInfo(
+                        id: 1,
+                        name: "Built-in Retina Display",
+                        vendorID: 1552,
+                        modelID: 41038,
+                        serialNumber: 1,
+                        isBuiltIn: true,
+                        isMain: true,
+                        supportsNativeBrightness: true,
+                        supportsXDRBoost: true,
+                        currentEDRHeadroom: simulatedCurEDR,
+                        maxPotentialEDRHeadroom: 16.0,
+                        softwareBrightness: s.softwareBrightness,
+                        colorWarmth: s.colorWarmth,
+                        xdrBoostEnabled: s.xdrBoostEnabled,
+                        xdrBoostIntensity: s.xdrBoostIntensity
+                    )
+                ]
+            }
+            func setNativeBrightness(_ brightness: Double, for displayID: CGDirectDisplayID) -> Bool { true }
+            func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {}
+            func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool { true }
+            func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool { true }
+            func setMainDisplay(_ displayID: CGDirectDisplayID) -> Bool { true }
+            func effectiveGammaSettings(_ settings: DisplayPerScreenSettings, for display: ManagedDisplayInfo) -> DisplayPerScreenSettings {
+                LiveDisplayControlBackend.resolvedGammaSettings(
+                    settings,
+                    isBuiltIn: true,
+                    currentEDRHeadroom: simulatedCurEDR,
+                    maxPotentialEDRHeadroom: 16.0,
+                    isScreenLocked: isScreenLocked,
+                    isScreenSleeping: xdrPaused,
+                    isXDRTriggerActive: !xdrPaused
+                )
+            }
+            func applyGamma(_ settings: DisplayPerScreenSettings, to displayID: CGDirectDisplayID) -> Bool {
+                let safe = LiveDisplayControlBackend.resolvedGammaSettings(
+                    settings,
+                    isBuiltIn: true,
+                    currentEDRHeadroom: simulatedCurEDR,
+                    maxPotentialEDRHeadroom: 16.0,
+                    isScreenLocked: isScreenLocked,
+                    isScreenSleeping: xdrPaused,
+                    isXDRTriggerActive: !xdrPaused
+                )
+                simulatedTopRed = Float(safe.softwareBrightness * safe.xdrBoostGain)
+                return true
+            }
+            func restoreAllColorTables() { simulatedTopRed = 1.0 }
+            func gammaTableTopRed(for displayID: CGDirectDisplayID) -> Float? { simulatedTopRed }
+            func setXDRBoost(enabled: Bool, intensity: Double, for displayID: CGDirectDisplayID) {
+                if enabled { xdrEnableCount += 1 }
+            }
+            func disableAllXDRBoosts() {}
+            func setXDRSleepPaused(_ paused: Bool) { xdrPaused = paused }
+            func enableVirtualDisplay(_ preset: VirtualDisplayPresetConfig) -> CGDirectDisplayID? { nil }
+            func disableVirtualDisplay(presetID: UUID) {}
+            func disableAllVirtualDisplays() {}
+            func activeVirtualDisplayID(for presetID: UUID) -> CGDirectDisplayID? { nil }
+            func allActiveVirtualDisplayIDs() -> Set<CGDirectDisplayID> { [] }
+        }
+
+        let suiteName = "com.coolmac.tests.xdrlock.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let backend = LockAwareXDRBackend()
+        let manager = DisplayControlManager(
+            backend: backend,
+            userDefaults: defaults,
+            observeSystemNotifications: false,
+            autoLoadDisplays: true
+        )
+        defer { manager.cleanupOnTermination() }
+
+        // Enable XDR boost while unlocked
+        manager.setXDRBoost(enabled: true, intensity: 1.0, for: 1)
+        XCTAssertEqual(backend.simulatedTopRed, 2.0, accuracy: 0.01)
+
+        // Closing lid / sleeping must immediately clear >1.0 LUT boost and pause XDR
+        manager.handleScreenSleep(true)
+        XCTAssertTrue(backend.xdrPaused)
+        XCTAssertEqual(backend.simulatedTopRed, 1.0, accuracy: 0.01)
+
+        // Opening lid onto Lock Screen must keep XDR paused and LUT at 1.0 even across display reconfiguration
+        backend.isScreenLocked = true
+        backend.simulatedCurEDR = 1.20
+        manager.handleScreenSleep(false)
+        manager.refreshDisplays(queryDDC: false)
+        XCTAssertTrue(manager.isScreenLocked)
+        XCTAssertTrue(backend.xdrPaused)
+        XCTAssertEqual(backend.simulatedTopRed, 1.0, accuracy: 0.01)
+        XCTAssertTrue(manager.displays[0].xdrBoostEnabled)
+
+        // Unlocking when EDR is still ramping at 1.20 keeps LUT at 1.0 (no highlight clipping)
+        backend.isScreenLocked = false
+        manager.handleScreenLock(false)
+        XCTAssertFalse(manager.isScreenLocked)
+        XCTAssertFalse(backend.xdrPaused)
+        XCTAssertEqual(backend.simulatedTopRed, 1.0, accuracy: 0.01)
+
+        // Once EDR headroom ramps up and screen refreshes / watchdog runs, full 2.0x engages cleanly
+        backend.simulatedCurEDR = 8.0
+        manager.refreshDisplays(queryDDC: false)
+        XCTAssertEqual(backend.simulatedTopRed, 2.0, accuracy: 0.01)
+
+        // Locking with dimmer + warmth active preserves dimmer (0.7) while stripping >1.0 XDR boost
+        manager.setSoftwareBrightness(0.7, for: 1)
+        XCTAssertEqual(backend.simulatedTopRed, 1.4, accuracy: 0.01)
+        backend.isScreenLocked = true
+        manager.handleScreenLock(true)
+        XCTAssertTrue(backend.xdrPaused)
+        XCTAssertEqual(backend.simulatedTopRed, 0.7, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testXDRWakeResidualLUTCleanupAndLockRaceProtection() throws {
+        final class ResidualWakeBackend: DisplayControlBackend {
+            var isVirtualDisplaySupported: Bool = true
+            var isScreenLocked: Bool = false
+            var xdrPaused: Bool = false
+            var simulatedCurEDR: Double = 8.0
+            var topRedByDisplay: [CGDirectDisplayID: Float] = [1: 1.0, 2: 1.0]
+            var sleepPauseCalls: [Bool] = []
+
+            func fetchDisplays(
+                savedSettings: [String: DisplayPerScreenSettings],
+                activeVirtualIDs: Set<CGDirectDisplayID>,
+                queryDDC: Bool,
+                onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
+            ) -> [ManagedDisplayInfo] {
+                let s1 = savedSettings["1552-41038-1-Built-in Retina Display"] ?? DisplayPerScreenSettings()
+                let s2 = savedSettings["8547-10020-0-G27M2Pro"] ?? DisplayPerScreenSettings()
+                return [
+                    ManagedDisplayInfo(
+                        id: 1,
+                        name: "Built-in Retina Display",
+                        vendorID: 1552,
+                        modelID: 41038,
+                        serialNumber: 1,
+                        isBuiltIn: true,
+                        isMain: true,
+                        supportsNativeBrightness: true,
+                        supportsXDRBoost: true,
+                        currentEDRHeadroom: simulatedCurEDR,
+                        maxPotentialEDRHeadroom: 16.0,
+                        softwareBrightness: s1.softwareBrightness,
+                        colorWarmth: s1.colorWarmth,
+                        xdrBoostEnabled: s1.xdrBoostEnabled,
+                        xdrBoostIntensity: s1.xdrBoostIntensity
+                    ),
+                    ManagedDisplayInfo(
+                        id: 2,
+                        name: "G27M2Pro",
+                        vendorID: 8547,
+                        modelID: 10020,
+                        serialNumber: 0,
+                        isBuiltIn: false,
+                        supportsDDC: true,
+                        supportsXDRBoost: false,
+                        softwareBrightness: s2.softwareBrightness,
+                        colorWarmth: s2.colorWarmth,
+                        xdrBoostEnabled: false,
+                        xdrBoostIntensity: s2.xdrBoostIntensity
+                    )
+                ]
+            }
+            func setNativeBrightness(_ brightness: Double, for displayID: CGDirectDisplayID) -> Bool { true }
+            func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {}
+            func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool { true }
+            func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool { true }
+            func setMainDisplay(_ displayID: CGDirectDisplayID) -> Bool { true }
+            func effectiveGammaSettings(_ settings: DisplayPerScreenSettings, for display: ManagedDisplayInfo) -> DisplayPerScreenSettings {
+                LiveDisplayControlBackend.resolvedGammaSettings(
+                    settings,
+                    isBuiltIn: display.isBuiltIn,
+                    currentEDRHeadroom: display.isBuiltIn ? simulatedCurEDR : 1.0,
+                    maxPotentialEDRHeadroom: display.isBuiltIn ? 16.0 : 1.0,
+                    isScreenLocked: isScreenLocked,
+                    isScreenSleeping: xdrPaused,
+                    isXDRTriggerActive: !xdrPaused
+                )
+            }
+            func applyGamma(_ settings: DisplayPerScreenSettings, to displayID: CGDirectDisplayID) -> Bool {
+                let safe = LiveDisplayControlBackend.resolvedGammaSettings(
+                    settings,
+                    isBuiltIn: displayID == 1,
+                    currentEDRHeadroom: displayID == 1 ? simulatedCurEDR : 1.0,
+                    maxPotentialEDRHeadroom: displayID == 1 ? 16.0 : 1.0,
+                    isScreenLocked: isScreenLocked,
+                    isScreenSleeping: xdrPaused,
+                    isXDRTriggerActive: !xdrPaused
+                )
+                topRedByDisplay[displayID] = Float(safe.softwareBrightness * safe.xdrBoostGain)
+                return true
+            }
+            func restoreAllColorTables() {
+                topRedByDisplay[1] = 1.0
+                topRedByDisplay[2] = 1.0
+            }
+            func gammaTableTopRed(for displayID: CGDirectDisplayID) -> Float? {
+                topRedByDisplay[displayID]
+            }
+            func setXDRBoost(enabled: Bool, intensity: Double, for displayID: CGDirectDisplayID) {}
+            func disableAllXDRBoosts() {}
+            func setXDRSleepPaused(_ paused: Bool) {
+                xdrPaused = paused
+                sleepPauseCalls.append(paused)
+            }
+            func enableVirtualDisplay(_ preset: VirtualDisplayPresetConfig) -> CGDirectDisplayID? { nil }
+            func disableVirtualDisplay(presetID: UUID) {}
+            func disableAllVirtualDisplays() {}
+            func activeVirtualDisplayID(for presetID: UUID) -> CGDirectDisplayID? { nil }
+            func allActiveVirtualDisplayIDs() -> Set<CGDirectDisplayID> { [] }
+        }
+
+        let suiteName = "com.coolmac.tests.xdrwakerace.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let backend = ResidualWakeBackend()
+        let manager = DisplayControlManager(
+            backend: backend,
+            userDefaults: defaults,
+            observeSystemNotifications: false,
+            autoLoadDisplays: true
+        )
+        defer { manager.cleanupOnTermination() }
+
+        // 1. Enable XDR boost on built-in display (softwareBrightness = 1.0, so non-XDR is neutral)
+        manager.setXDRBoost(enabled: true, intensity: 1.0, for: 1)
+        XCTAssertEqual(backend.topRedByDisplay[1] ?? 0, 2.0, accuracy: 0.01)
+
+        // 2. Redundant sleep signals (willSleep + screensDidSleep) only pause XDR once
+        manager.handleScreenSleep(true)
+        manager.handleScreenSleep(true)
+        XCTAssertEqual(backend.sleepPauseCalls, [true])
+        XCTAssertEqual(backend.topRedByDisplay[1] ?? 0, 1.0, accuracy: 0.01)
+
+        // 3. Simulate WindowServer restoring stale 2.0x LUT while waking onto Lock Screen
+        backend.isScreenLocked = true
+        backend.simulatedCurEDR = 1.20
+        manager.handleScreenSleep(false)
+        backend.topRedByDisplay[1] = 2.0
+        manager.refreshDisplays(queryDDC: false)
+        XCTAssertEqual(backend.topRedByDisplay[1] ?? 0, 1.0, accuracy: 0.01, "Residual >1.0 LUT on neutral display must be cleared on Lock Screen")
+        XCTAssertTrue(backend.xdrPaused)
+
+        // 4. Race condition: didWake fires before loginwindow locks (isScreenLocked momentarily false at 1.20x EDR),
+        //    then screensDidWake arrives once Lock Screen is engaged
+        manager.handleScreenSleep(true)
+        backend.isScreenLocked = false
+        backend.simulatedCurEDR = 1.20
+        manager.handleScreenSleep(false)
+        XCTAssertEqual(backend.topRedByDisplay[1] ?? 0, 1.0, accuracy: 0.01)
+        backend.isScreenLocked = true
+        backend.topRedByDisplay[1] = 1.8
+        manager.handleScreenSleep(false)
+        XCTAssertTrue(manager.isScreenLocked)
+        XCTAssertTrue(backend.xdrPaused)
+        XCTAssertEqual(backend.topRedByDisplay[1] ?? 0, 1.0, accuracy: 0.01)
+
+        // 5. Mixed displays while locked: display 2 has 0.7 dimming, display 1 has neutral non-XDR + residual 2.0x LUT
+        backend.isScreenLocked = false
+        backend.simulatedCurEDR = 8.0
+        manager.handleScreenLock(false)
+        manager.setSoftwareBrightness(0.7, for: 2)
+        XCTAssertEqual(backend.topRedByDisplay[1] ?? 0, 2.0, accuracy: 0.01)
+        XCTAssertEqual(backend.topRedByDisplay[2] ?? 0, 0.7, accuracy: 0.01)
+
+        backend.isScreenLocked = true
+        manager.handleScreenLock(true)
+        backend.topRedByDisplay[1] = 2.0 // simulate stale/restored LUT while another display has dimming
+        manager.refreshDisplays(queryDDC: false)
+        XCTAssertEqual(backend.topRedByDisplay[1] ?? 0, 1.0, accuracy: 0.01, "Display 1 must still be reset to 1.0 even when Display 2 has non-neutral dimming")
+        XCTAssertEqual(backend.topRedByDisplay[2] ?? 0, 0.7, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testXDRContinuousBrightnessKeyBurstDoesNotFlashOrResetColorSync() throws {
+        // 1. targetEDRValue is constant for a given intensity and does not vary with maxPotentialEDR
+        XCTAssertEqual(XDRBrightnessBoostService.targetEDRValue(intensity: 0.85, isNotchHidden: true), 3.55, accuracy: 0.001)
+        XCTAssertEqual(XDRBrightnessBoostService.targetEDRValue(intensity: 0.85, isNotchHidden: false), 1.425, accuracy: 0.001)
+
+        // 2. hasEDRDropped avoids false positives when maxPotentialEDR shrinks at high SDR brightness
+        XCTAssertTrue(XDRBrightnessBoostService.hasEDRDropped(currentEDR: 1.15, maxPotentialEDR: 8.0))
+        XCTAssertFalse(XDRBrightnessBoostService.hasEDRDropped(currentEDR: 1.85, maxPotentialEDR: 8.0))
+        XCTAssertFalse(XDRBrightnessBoostService.hasEDRDropped(currentEDR: 1.32, maxPotentialEDR: 1.40))
+        XCTAssertFalse(XDRBrightnessBoostService.hasEDRDropped(currentEDR: 1.16, maxPotentialEDR: 1.20))
+
+        // 3. Rapid didChangeScreenParametersNotification bursts (holding brightness up key) coalesce
+        //    and never trigger mid-ramp applyGamma or global restoreAllColorTables() flashes.
+        final class BrightnessBurstBackend: DisplayControlBackend {
+            var isVirtualDisplaySupported: Bool = true
+            var simulatedCurEDR: Double = 4.0
+            var simulatedMaxEDR: Double = 8.0
+            var simulatedTopRed: Float = 1.0
+            var fetchCount: Int = 0
+            var applyGammaCount: Int = 0
+            var restoreColorTablesCount: Int = 0
+
+            func fetchDisplays(
+                savedSettings: [String: DisplayPerScreenSettings],
+                activeVirtualIDs: Set<CGDirectDisplayID>,
+                queryDDC: Bool,
+                onDDCUpdate: @escaping @MainActor (CGDirectDisplayID, Int?, Int?, Int?, Bool?, UInt16?) -> Void
+            ) -> [ManagedDisplayInfo] {
+                fetchCount += 1
+                let sig = "1552-41038-1-Built-in Retina Display"
+                let s = savedSettings[sig] ?? DisplayPerScreenSettings()
+                return [
+                    ManagedDisplayInfo(
+                        id: 1,
+                        name: "Built-in Retina Display",
+                        vendorID: 1552,
+                        modelID: 41038,
+                        serialNumber: 1,
+                        isBuiltIn: true,
+                        isMain: true,
+                        supportsNativeBrightness: true,
+                        supportsXDRBoost: true,
+                        currentEDRHeadroom: simulatedCurEDR,
+                        maxPotentialEDRHeadroom: simulatedMaxEDR,
+                        softwareBrightness: s.softwareBrightness,
+                        colorWarmth: s.colorWarmth,
+                        xdrBoostEnabled: s.xdrBoostEnabled,
+                        xdrBoostIntensity: s.xdrBoostIntensity
+                    )
+                ]
+            }
+            func setNativeBrightness(_ brightness: Double, for displayID: CGDirectDisplayID) -> Bool { true }
+            func writeDDC(_ vcp: DDCVCPCode, value: UInt16, for displayID: CGDirectDisplayID) {}
+            func applyMode(_ mode: DisplayModeDescriptor, to displayID: CGDirectDisplayID) -> Bool { true }
+            func setMirroring(displayID: CGDirectDisplayID, masterID: CGDirectDisplayID?) -> Bool { true }
+            func setMainDisplay(_ displayID: CGDirectDisplayID) -> Bool { true }
+            func effectiveGammaSettings(_ settings: DisplayPerScreenSettings, for display: ManagedDisplayInfo) -> DisplayPerScreenSettings {
+                LiveDisplayControlBackend.resolvedGammaSettings(
+                    settings,
+                    isBuiltIn: true,
+                    currentEDRHeadroom: simulatedCurEDR,
+                    maxPotentialEDRHeadroom: simulatedMaxEDR,
+                    isScreenLocked: false,
+                    isScreenSleeping: false,
+                    isXDRTriggerActive: true
+                )
+            }
+            func applyGamma(_ settings: DisplayPerScreenSettings, to displayID: CGDirectDisplayID) -> Bool {
+                applyGammaCount += 1
+                let safe = LiveDisplayControlBackend.resolvedGammaSettings(
+                    settings,
+                    isBuiltIn: true,
+                    currentEDRHeadroom: simulatedCurEDR,
+                    maxPotentialEDRHeadroom: simulatedMaxEDR,
+                    isScreenLocked: false,
+                    isScreenSleeping: false,
+                    isXDRTriggerActive: true
+                )
+                simulatedTopRed = Float(safe.softwareBrightness * safe.xdrBoostGain)
+                return true
+            }
+            func restoreAllColorTables() {
+                restoreColorTablesCount += 1
+                simulatedTopRed = 1.0
+            }
+            func gammaTableTopRed(for displayID: CGDirectDisplayID) -> Float? { simulatedTopRed }
+            func setXDRBoost(enabled: Bool, intensity: Double, for displayID: CGDirectDisplayID) {}
+            func disableAllXDRBoosts() {}
+            func setXDRSleepPaused(_ paused: Bool) {}
+            func enableVirtualDisplay(_ preset: VirtualDisplayPresetConfig) -> CGDirectDisplayID? { nil }
+            func disableVirtualDisplay(presetID: UUID) {}
+            func disableAllVirtualDisplays() {}
+            func activeVirtualDisplayID(for presetID: UUID) -> CGDirectDisplayID? { nil }
+            func allActiveVirtualDisplayIDs() -> Set<CGDirectDisplayID> { [] }
+        }
+
+        let suiteName = "com.coolmac.tests.xdrbrightnessburst.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let backend = BrightnessBurstBackend()
+        let manager = DisplayControlManager(
+            backend: backend,
+            userDefaults: defaults,
+            observeSystemNotifications: false,
+            autoLoadDisplays: true
+        )
+        defer { manager.cleanupOnTermination() }
+        manager.screenParametersDebounceInterval = 0.08
+
+        // Enable XDR boost at 85% (gain = 1.85)
+        manager.setXDRBoost(enabled: true, intensity: 0.85, for: 1)
+        XCTAssertEqual(backend.simulatedTopRed, 1.85, accuracy: 0.01)
+        let baselineFetches = backend.fetchCount
+        let baselineGammaApplies = backend.applyGammaCount
+        let baselineRestores = backend.restoreColorTablesCount
+
+        // Simulate 12 rapid brightness-up key steps (decreasing maxEDR & momentarily dipping curEDR)
+        let simulatedMaxSteps = [7.2, 6.4, 5.6, 4.9, 4.2, 3.6, 3.1, 2.7, 2.3, 2.0, 1.95, 1.90]
+        for stepMax in simulatedMaxSteps {
+            backend.simulatedMaxEDR = stepMax
+            backend.simulatedCurEDR = max(1.18, stepMax * 0.65)
+            manager.handleScreenParametersChanged()
+        }
+
+        // Immediately during the burst, zero refreshes, zero gamma writes, and zero ColorSync resets occurred
+        XCTAssertEqual(backend.fetchCount, baselineFetches)
+        XCTAssertEqual(backend.applyGammaCount, baselineGammaApplies)
+        XCTAssertEqual(backend.restoreColorTablesCount, baselineRestores)
+
+        // After the user releases the brightness key and EDR settles at 1.90, only ONE coalesced refresh runs
+        backend.simulatedCurEDR = 1.90
+        RunLoop.current.run(until: Date().addingTimeInterval(0.16))
+        XCTAssertEqual(backend.fetchCount, baselineFetches + 1, "Burst of 12 brightness notifications must coalesce into 1 refresh")
+        // Gain 1.85 did not drift (actualTopRed == 1.85, expectedTopRed == 1.85), so zero redundant gamma writes!
+        XCTAssertEqual(backend.applyGammaCount, baselineGammaApplies, "No redundant CGSetDisplayTransferByTable when LUT has not drifted")
+        XCTAssertEqual(backend.restoreColorTablesCount, baselineRestores, "Never call global restoreAllColorTables while XDR Boost is enabled")
+
+        // Transient curEDR dips below 1.22 while XDR Boost is already engaged & unlocked must hold
+        // the engaged gamma gain steady instead of flashing down to 1.0 and snapping back up
+        backend.simulatedCurEDR = 1.15
+        manager.handleScreenParametersChanged()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.16))
+        XCTAssertEqual(backend.restoreColorTablesCount, baselineRestores, "Must not trigger global ColorSync reset while XDR Boost is enabled")
+        XCTAssertEqual(backend.applyGammaCount, baselineGammaApplies, "Transient curEDR dip must not rewrite LUT down to 1.0")
+        XCTAssertEqual(backend.simulatedTopRed, 1.85, accuracy: 0.01)
+
+        // Stepping DOWN from max hardware brightness (where curEDR is clamped at ~1.60x) must NOT
+        // raise the gamma LUT back up to 1.85x as curEDR rises, preventing jump-back-to-brightest flashes
+        backend.simulatedCurEDR = 1.60
+        backend.simulatedMaxEDR = 1.60
+        manager.setXDRBoost(enabled: true, intensity: 0.85, for: 1)
+        XCTAssertEqual(backend.simulatedTopRed, 1.60, accuracy: 0.01)
+        let beforeDimDownGamma = backend.applyGammaCount
+        for risingEDR in [1.75, 1.95, 2.30, 3.20] {
+            backend.simulatedCurEDR = risingEDR
+            backend.simulatedMaxEDR = risingEDR
+            manager.handleScreenParametersChanged()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+            XCTAssertEqual(backend.simulatedTopRed, 1.60, accuracy: 0.01, "Dimming from max brightness must keep LUT steady instead of jumping back up")
+        }
+        XCTAssertEqual(backend.applyGammaCount, beforeDimDownGamma, "Zero gamma rewrites when stepping down from max brightness")
+
+        // Turning XDR Boost off cleanly calls restoreAllColorTables()
+        manager.setXDRBoost(enabled: false, for: 1)
+        XCTAssertGreaterThan(backend.restoreColorTablesCount, baselineRestores)
     }
 }

@@ -9,6 +9,8 @@ public struct DisplaysDetailView: View {
 
     @State private var showHiDPIOnly: Bool = false
     @State private var showAllResolutions: Bool = false
+    @State private var showAdvancedModesTable: Bool = false
+    @State private var showVirtualBridge: Bool = false
     @State private var newVirtualName: String = ""
     @State private var newVirtualWidthText: String = "2560"
     @State private var newVirtualHeightText: String = "1440"
@@ -46,7 +48,7 @@ public struct DisplaysDetailView: View {
             .padding(.bottom, 28)
         }
         .onAppear {
-            displayManager.refreshDisplays(queryDDC: true)
+            displayManager.refreshDisplays(queryDDC: true, onlyReapplyIfDrifted: true)
         }
     }
 
@@ -79,7 +81,7 @@ public struct DisplaysDetailView: View {
             }
 
             Button {
-                displayManager.refreshDisplays(queryDDC: true)
+                displayManager.refreshDisplays(queryDDC: true, onlyReapplyIfDrifted: true)
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
                     .font(.system(size: 12, weight: .medium))
@@ -188,7 +190,7 @@ public struct DisplaysDetailView: View {
 
                 Spacer()
 
-                if display.isHiDPI {
+                if display.effectiveIsHiDPI {
                     Text("HiDPI")
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         .foregroundStyle(.green)
@@ -597,174 +599,407 @@ public struct DisplaysDetailView: View {
         let filteredOptions = showHiDPIOnly
             ? display.resolutionOptions.filter { $0.isHiDPI }
             : display.resolutionOptions
+        let refreshModes = displayManager.availableRefreshModes(for: display)
+        let hiDPIBridgeOptions = display.recommendedHiDPIBridgeOptions
+        let currentResLabel = "\(display.effectiveLogicalWidth) × \(display.effectiveLogicalHeight)\(display.effectiveIsHiDPI ? " · HiDPI" : "")"
+        let currentHzLabel = "\(Int(round(display.effectiveRefreshRate))) Hz"
 
         return TrioSettingsGroup(
-            "Resolution, HiDPI Scaling & Refresh Rate",
-            footnote: "Shows all CoreGraphics desktop resolutions including duplicate HiDPI (Retina) modes."
+            "Resolution & Refresh Rate",
+            footnote: "Pick your preferred resolution (including high-res HiDPI Retina) and refresh rate directly."
         ) {
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Button {
-                        showHiDPIOnly.toggle()
-                    } label: {
-                        Label(
-                            showHiDPIOnly ? "HiDPI Modes Only" : "All Modes (\(display.resolutionOptions.count))",
-                            systemImage: showHiDPIOnly ? "sparkles.rectangle.stack.fill" : "rectangle.3.group"
+                // 1. Simple Resolution Picker (High-Res HiDPI + Native)
+                HStack(spacing: 12) {
+                    TrioSettingsIcon(symbol: "rectangle.expand.diagonal", tint: .blue)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Resolution")
+                            .font(.system(size: 13, weight: .medium))
+                        Text(
+                            display.isUsingHiDPIBridge
+                                ? "High-res Retina HiDPI active (2× sharp scaling)"
+                                : (display.effectiveIsHiDPI
+                                    ? "Crisp Retina scaling (HiDPI)"
+                                    : "Standard native scaling — pick a HiDPI size for sharper text")
                         )
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(showHiDPIOnly ? .green : nil)
 
                     Spacer()
 
-                    if !display.isMain && display.mirrorMasterID == nil {
-                        Button {
-                            _ = displayManager.setMainDisplay(display.id)
+                    if !display.resolutionOptions.isEmpty || !hiDPIBridgeOptions.isEmpty {
+                        Menu {
+                            if !hiDPIBridgeOptions.isEmpty {
+                                Section("High-Res HiDPI (Retina Sharp)") {
+                                    ForEach(hiDPIBridgeOptions) { bridge in
+                                        let isCurrentBridge = display.isUsingHiDPIBridge
+                                            && display.bridgedHiDPIWidth == bridge.width
+                                            && display.bridgedHiDPIHeight == bridge.height
+                                        Button {
+                                            _ = displayManager.setHiDPIBridgeResolution(
+                                                width: bridge.width,
+                                                height: bridge.height,
+                                                for: display.id
+                                            )
+                                        } label: {
+                                            HStack {
+                                                Text("\(bridge.resolutionLabel) (HiDPI)")
+                                                if isCurrentBridge {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !display.resolutionOptions.isEmpty {
+                                Section(hiDPIBridgeOptions.isEmpty ? "Resolutions" : "Native Display Modes") {
+                                    ForEach(display.resolutionOptions) { option in
+                                        let isCurrent = !display.isUsingHiDPIBridge
+                                            && option.logicalWidth == display.logicalWidth
+                                            && option.logicalHeight == display.logicalHeight
+                                            && option.isHiDPI == display.isHiDPI
+                                        Button {
+                                            _ = displayManager.setResolutionOption(option, for: display.id)
+                                        } label: {
+                                            HStack {
+                                                Text("\(option.resolutionLabel)\(option.isHiDPI ? " (HiDPI)" : "")")
+                                                if isCurrent {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } label: {
-                            Label("Set as Main Display", systemImage: "star.fill")
-                                .font(.system(size: 11.5, weight: .medium))
+                            Label(currentResLabel, systemImage: "aspectratio")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .menuStyle(.borderedButton)
+                        .fixedSize()
+                    } else {
+                        Text(currentResLabel)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, TrioMetrics.rowPaddingH)
+                .padding(.vertical, TrioMetrics.rowPaddingV + 1)
+
+                TrioSettingsDivider()
+
+                if !hiDPIBridgeOptions.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Fast HiDPI Switch")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Spacer()
+                            if display.isUsingHiDPIBridge {
+                                Button {
+                                    _ = displayManager.restoreNativeResolution(for: display.id)
+                                } label: {
+                                    Text("Exit HiDPI (Native)")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            ForEach(hiDPIBridgeOptions) { bridge in
+                                let isActive = display.isUsingHiDPIBridge
+                                    && display.bridgedHiDPIWidth == bridge.width
+                                    && display.bridgedHiDPIHeight == bridge.height
+                                Button {
+                                    _ = displayManager.setHiDPIBridgeResolution(
+                                        width: bridge.width,
+                                        height: bridge.height,
+                                        for: display.id
+                                    )
+                                } label: {
+                                    Text("\(bridge.resolutionLabel) HiDPI")
+                                        .font(.system(size: 11.5, weight: isActive ? .bold : .medium, design: .rounded))
+                                        .monospacedDigit()
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .foregroundStyle(isActive ? Color.white : Color.primary)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(isActive ? Color.green : Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, TrioMetrics.rowPaddingH)
+                    .padding(.vertical, TrioMetrics.rowPaddingV + 1)
+
+                    TrioSettingsDivider()
+                }
+
+                // 2. Simple Refresh Rate Picker
+                HStack(spacing: 12) {
+                    TrioSettingsIcon(symbol: "gauge.with.dots.needle.67percent", tint: .green)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Refresh Rate")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Higher Hz makes scrolling and motion smoother")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                     }
 
-                    if displayManager.displays.count > 1 {
+                    Spacer()
+
+                    if refreshModes.count > 1 {
                         Menu {
-                            if display.mirrorMasterID != nil {
+                            ForEach(refreshModes) { mode in
+                                let isCurrentHz = abs(mode.refreshRate - display.effectiveRefreshRate) < 0.6
                                 Button {
-                                    _ = displayManager.setMirroring(displayID: display.id, masterID: nil)
-                                } label: {
-                                    Label("Stop Mirroring (Extend Desktop)", systemImage: "rectangle.split.2x1")
-                                }
-                                Divider()
-                            }
-                            ForEach(displayManager.displays.filter { $0.id != display.id }) { candidate in
-                                Button {
-                                    _ = displayManager.setMirroring(displayID: display.id, masterID: candidate.id)
+                                    _ = displayManager.setRefreshRate(mode.refreshRate, for: display.id)
                                 } label: {
                                     HStack {
-                                        Text("Mirror \(candidate.name)")
-                                        if display.mirrorMasterID == candidate.id {
+                                        Text(mode.refreshRateLabel)
+                                        if isCurrentHz {
                                             Image(systemName: "checkmark")
                                         }
                                     }
                                 }
                             }
                         } label: {
-                            Label(
-                                display.mirrorMasterID == nil ? "Mirror…" : "Mirrored",
-                                systemImage: "rectangle.on.rectangle"
-                            )
-                            .font(.system(size: 11.5, weight: .medium))
+                            Text(currentHzLabel)
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
                         }
                         .menuStyle(.borderedButton)
                         .fixedSize()
+                    } else {
+                        Text(currentHzLabel)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                 }
                 .padding(.horizontal, TrioMetrics.rowPaddingH)
-                .padding(.vertical, 10)
+                .padding(.vertical, TrioMetrics.rowPaddingV + 1)
 
-                TrioSettingsDivider(inset: 0)
+                if (!display.isMain && display.mirrorMasterID == nil) || displayManager.displays.count > 1 {
+                    TrioSettingsDivider()
 
-                if filteredOptions.isEmpty {
-                    HStack {
-                        Text("No matching display modes available.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .padding(14)
-                } else {
-                    let visibleOptions = showAllResolutions ? filteredOptions : Array(filteredOptions.prefix(16))
-                    VStack(spacing: 0) {
-                        ForEach(Array(visibleOptions.enumerated()), id: \.element.id) { idx, option in
-                            let isCurrentOption = (option.logicalWidth == display.logicalWidth
-                                && option.logicalHeight == display.logicalHeight
-                                && option.isHiDPI == display.isHiDPI)
+                    HStack(spacing: 10) {
+                        TrioSettingsIcon(symbol: "display.2", tint: .purple)
 
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 1.5) {
-                                    HStack(spacing: 6) {
-                                        Text(option.resolutionLabel)
-                                            .font(.system(size: 12.5, weight: isCurrentOption ? .semibold : .regular, design: .rounded))
-                                            .monospacedDigit()
-
-                                        if option.isHiDPI {
-                                            Text("HiDPI")
-                                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                                .foregroundStyle(.green)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(Color.green.opacity(0.14), in: Capsule())
-                                        } else {
-                                            Text("1×")
-                                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                                .foregroundStyle(.secondary)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(Color.primary.opacity(0.07), in: Capsule())
-                                        }
-
-                                        if !option.aspectRatioLabel.isEmpty {
-                                            Text(option.aspectRatioLabel)
-                                                .font(.system(size: 10, weight: .medium))
-                                                .foregroundStyle(.tertiary)
-                                        }
-                                    }
-
-                                    Text("Backing \(option.pixelWidth) × \(option.pixelHeight) px")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary)
-                                }
-
-                                Spacer()
-
-                                HStack(spacing: 6) {
-                                    ForEach(option.modes.prefix(4)) { mode in
-                                        let isExactMode = isCurrentOption && abs(mode.refreshRate - display.refreshRate) < 0.6
-                                        Button {
-                                            _ = displayManager.applyResolutionMode(mode, to: display.id)
-                                        } label: {
-                                            Text(mode.refreshRateLabel)
-                                                .font(.system(size: 11, weight: isExactMode ? .bold : .medium, design: .rounded))
-                                                .monospacedDigit()
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 4)
-                                                .foregroundStyle(isExactMode ? Color.white : Color.primary)
-                                                .background(
-                                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                        .fill(isExactMode ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
-                                                )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, TrioMetrics.rowPaddingH)
-                            .padding(.vertical, 8.5)
-
-                            if idx < visibleOptions.count - 1 {
-                                TrioSettingsDivider(inset: TrioMetrics.rowPaddingH)
-                            }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Display Arrangement")
+                                .font(.system(size: 13, weight: .medium))
+                            Text(display.mirrorMasterID != nil ? "Currently mirroring another screen" : "Extended desktop")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
                         }
 
-                        if filteredOptions.count > 16 {
-                            TrioSettingsDivider(inset: TrioMetrics.rowPaddingH)
-                            HStack {
-                                Spacer()
-                                Button {
-                                    showAllResolutions.toggle()
-                                } label: {
-                                    Text(showAllResolutions ? "Show Fewer" : "Show All \(filteredOptions.count) Resolutions")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                Spacer()
+                        Spacer()
+
+                        if !display.isMain && display.mirrorMasterID == nil {
+                            Button {
+                                _ = displayManager.setMainDisplay(display.id)
+                            } label: {
+                                Label("Set as Main Display", systemImage: "star.fill")
+                                    .font(.system(size: 11.5, weight: .medium))
                             }
-                            .padding(.vertical, 8)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+
+                        if displayManager.displays.count > 1 {
+                            Menu {
+                                if display.mirrorMasterID != nil {
+                                    Button {
+                                        _ = displayManager.setMirroring(displayID: display.id, masterID: nil)
+                                    } label: {
+                                        Label("Stop Mirroring (Extend Desktop)", systemImage: "rectangle.split.2x1")
+                                    }
+                                    Divider()
+                                }
+                                ForEach(displayManager.displays.filter { $0.id != display.id }) { candidate in
+                                    Button {
+                                        _ = displayManager.setMirroring(displayID: display.id, masterID: candidate.id)
+                                    } label: {
+                                        HStack {
+                                            Text("Mirror \(candidate.name)")
+                                            if display.mirrorMasterID == candidate.id {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label(
+                                    display.mirrorMasterID == nil ? "Mirror…" : "Mirrored",
+                                    systemImage: "rectangle.on.rectangle"
+                                )
+                                .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .menuStyle(.borderedButton)
+                            .fixedSize()
+                        }
+                    }
+                    .padding(.horizontal, TrioMetrics.rowPaddingH)
+                    .padding(.vertical, TrioMetrics.rowPaddingV + 1)
+                }
+
+                TrioSettingsDivider()
+
+                // 3. Collapsible Full Modes Table for Power Users
+                Button {
+                    showAdvancedModesTable.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("All Display Modes (\(display.resolutionOptions.count))")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Image(systemName: showAdvancedModesTable ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                    .padding(.horizontal, TrioMetrics.rowPaddingH)
+                    .padding(.vertical, 9)
+                }
+                .buttonStyle(.plain)
+
+                if showAdvancedModesTable {
+                    TrioSettingsDivider(inset: 0)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            showHiDPIOnly.toggle()
+                        } label: {
+                            Label(
+                                showHiDPIOnly ? "HiDPI Modes Only" : "All Modes (\(display.resolutionOptions.count))",
+                                systemImage: showHiDPIOnly ? "sparkles.rectangle.stack.fill" : "rectangle.3.group"
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(showHiDPIOnly ? .green : nil)
+
+                        Spacer()
+                    }
+                    .padding(.horizontal, TrioMetrics.rowPaddingH)
+                    .padding(.vertical, 8)
+
+                    TrioSettingsDivider(inset: 0)
+
+                    if filteredOptions.isEmpty {
+                        HStack {
+                            Text("No matching display modes available.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(14)
+                    } else {
+                        let visibleOptions = showAllResolutions ? filteredOptions : Array(filteredOptions.prefix(16))
+                        VStack(spacing: 0) {
+                            ForEach(Array(visibleOptions.enumerated()), id: \.element.id) { idx, option in
+                                let isCurrentOption = (option.logicalWidth == display.logicalWidth
+                                    && option.logicalHeight == display.logicalHeight
+                                    && option.isHiDPI == display.isHiDPI)
+
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 1.5) {
+                                        HStack(spacing: 6) {
+                                            Text(option.resolutionLabel)
+                                                .font(.system(size: 12.5, weight: isCurrentOption ? .semibold : .regular, design: .rounded))
+                                                .monospacedDigit()
+
+                                            if option.isHiDPI {
+                                                Text("HiDPI")
+                                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                                    .foregroundStyle(.green)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(Color.green.opacity(0.14), in: Capsule())
+                                            } else {
+                                                Text("1×")
+                                                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                                    .foregroundStyle(.secondary)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(Color.primary.opacity(0.07), in: Capsule())
+                                            }
+
+                                            if !option.aspectRatioLabel.isEmpty {
+                                                Text(option.aspectRatioLabel)
+                                                    .font(.system(size: 10, weight: .medium))
+                                                    .foregroundStyle(.tertiary)
+                                            }
+                                        }
+
+                                        Text("Backing \(option.pixelWidth) × \(option.pixelHeight) px")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    Spacer()
+
+                                    HStack(spacing: 6) {
+                                        ForEach(option.modes.prefix(4)) { mode in
+                                            let isExactMode = isCurrentOption && abs(mode.refreshRate - display.refreshRate) < 0.6
+                                            Button {
+                                                _ = displayManager.applyResolutionMode(mode, to: display.id)
+                                            } label: {
+                                                Text(mode.refreshRateLabel)
+                                                    .font(.system(size: 11, weight: isExactMode ? .bold : .medium, design: .rounded))
+                                                    .monospacedDigit()
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 4)
+                                                    .foregroundStyle(isExactMode ? Color.white : Color.primary)
+                                                    .background(
+                                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                            .fill(isExactMode ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06))
+                                                    )
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, TrioMetrics.rowPaddingH)
+                                .padding(.vertical, 8.5)
+
+                                if idx < visibleOptions.count - 1 {
+                                    TrioSettingsDivider(inset: TrioMetrics.rowPaddingH)
+                                }
+                            }
+
+                            if filteredOptions.count > 16 {
+                                TrioSettingsDivider(inset: TrioMetrics.rowPaddingH)
+                                HStack {
+                                    Spacer()
+                                    Button {
+                                        showAllResolutions.toggle()
+                                    } label: {
+                                        Text(showAllResolutions ? "Show Fewer" : "Show All \(filteredOptions.count) Resolutions")
+                                            .font(.system(size: 11.5, weight: .medium))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 8)
+                            }
                         }
                     }
                 }
@@ -775,15 +1010,47 @@ public struct DisplaysDetailView: View {
     // MARK: - Virtual & Dummy Displays (BetterDisplay / BetterDummy)
 
     private var virtualDisplaysGroup: some View {
-        let externalPhysical = displayManager.displays.first(where: { !$0.isBuiltIn && !$0.isVirtual })
+        let externalPhysical = (displayManager.selectedDisplay.flatMap { (!$0.isBuiltIn && !$0.isVirtual) ? $0 : nil })
+            ?? displayManager.displays.first(where: { !$0.isBuiltIn && !$0.isVirtual })
+        let anyVirtualEnabled = displayManager.virtualPresets.contains(where: \.isEnabled)
+        let isExpanded = showVirtualBridge || anyVirtualEnabled
 
         return TrioSettingsGroup(
-            "Virtual & Dummy Displays (HiDPI Bridge)",
-            footnote: "Creates virtual macOS screens via CoreGraphics CGVirtualDisplay for headless Macs, "
-                + "streaming PiP, or mirroring onto external monitors to unlock Retina HiDPI scaling."
+            "Virtual & Dummy Displays (Optional Advanced)",
+            footnote: "Optional: create virtual macOS screens (60–144 Hz) for headless Macs, streaming PiP, or mirroring onto external monitors."
         ) {
             VStack(spacing: 0) {
-                ForEach(displayManager.virtualPresets) { preset in
+                Button {
+                    showVirtualBridge.toggle()
+                } label: {
+                    HStack(spacing: 12) {
+                        TrioSettingsIcon(symbol: "rectangle.dashed", tint: .purple)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(anyVirtualEnabled ? "Virtual Displays Active" : "Virtual & Dummy Screens")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.primary)
+                            Text("Show virtual presets & custom HiDPI dummy builder")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                    .padding(.horizontal, TrioMetrics.rowPaddingH)
+                    .padding(.vertical, TrioMetrics.rowPaddingV + 1)
+                }
+                .buttonStyle(.plain)
+
+                if isExpanded {
+                    TrioSettingsDivider()
+
+                    ForEach(displayManager.virtualPresets) { preset in
                     HStack(spacing: 12) {
                         TrioSettingsIcon(
                             symbol: preset.isEnabled ? "rectangle.inset.filled" : "rectangle.dashed",
@@ -799,6 +1066,29 @@ public struct DisplaysDetailView: View {
                         }
 
                         Spacer()
+
+                        Menu {
+                            ForEach([60.0, 120.0, 144.0], id: \.self) { hz in
+                                Button {
+                                    displayManager.setVirtualDisplayRefreshRate(hz, for: preset.id)
+                                } label: {
+                                    HStack {
+                                        Text("\(Int(hz)) Hz")
+                                        if abs(preset.refreshRate - hz) < 0.6 {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text("\(Int(round(preset.refreshRate))) Hz")
+                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.mini)
+                        .fixedSize()
+                        .help("Preferred refresh rate for this virtual display")
 
                         if let physical = externalPhysical {
                             let activeVirtualID = displayManager.activeVirtualDisplayID(for: preset.id)
@@ -893,8 +1183,9 @@ public struct DisplaysDetailView: View {
                     .controlSize(.small)
                     .tint(.purple)
                 }
-                .padding(.horizontal, TrioMetrics.rowPaddingH)
-                .padding(.vertical, 12)
+                    .padding(.horizontal, TrioMetrics.rowPaddingH)
+                    .padding(.vertical, 12)
+                }
             }
         }
     }
@@ -925,7 +1216,7 @@ public struct PopoverDisplaysPage: View {
                 onBack: onBack,
                 trailing: {
                     Button {
-                        displayManager.refreshDisplays(queryDDC: true)
+                        displayManager.refreshDisplays(queryDDC: true, onlyReapplyIfDrifted: true)
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11.5, weight: .semibold))
@@ -966,7 +1257,7 @@ public struct PopoverDisplaysPage: View {
             }
         }
         .onAppear {
-            displayManager.refreshDisplays(queryDDC: true)
+            displayManager.refreshDisplays(queryDDC: true, onlyReapplyIfDrifted: true)
         }
     }
 
@@ -991,38 +1282,105 @@ public struct PopoverDisplaysPage: View {
                 }
             }
 
-            if !displayManager.virtualPresets.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Quick Virtual Screens")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+            if let targetDisplay = displayManager.displays.first(where: { !$0.isBuiltIn && !$0.isVirtual })
+                ?? displayManager.displays.first(where: { !$0.isVirtual }) {
+                let bridgeOpts = targetDisplay.recommendedHiDPIBridgeOptions
+                let builtInHiDPIOpts = targetDisplay.resolutionOptions.filter { $0.isHiDPI }
 
-                    HStack(spacing: 6) {
-                        ForEach(displayManager.virtualPresets.prefix(3)) { preset in
+                if !bridgeOpts.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("Fast HiDPI Switch · \(targetDisplay.name)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer()
                             Button {
-                                _ = displayManager.toggleVirtualDisplay(preset.id)
+                                _ = displayManager.restoreNativeResolution(for: targetDisplay.id)
                             } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: preset.isEnabled ? "rectangle.inset.filled" : "rectangle.dashed")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                    Text("\(preset.width)×\(preset.height)")
-                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                        .monospacedDigit()
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5.5)
-                                .foregroundStyle(preset.isEnabled ? Color.white : Color.primary)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(preset.isEnabled ? Color.purple : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
-                                )
+                                Text("Native")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(!targetDisplay.isUsingHiDPIBridge ? Color.white : Color.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        Capsule()
+                                            .fill(!targetDisplay.isUsingHiDPIBridge
+                                                ? Color.accentColor
+                                                : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                                    )
                             }
                             .buttonStyle(.plain)
+                            .help("Switch back to native display mode")
+                        }
+                        .padding(.horizontal, 4)
+
+                        HStack(spacing: 6) {
+                            ForEach(bridgeOpts.prefix(3)) { bridge in
+                                let isActive = targetDisplay.isUsingHiDPIBridge
+                                    && targetDisplay.bridgedHiDPIWidth == bridge.width
+                                    && targetDisplay.bridgedHiDPIHeight == bridge.height
+                                Button {
+                                    _ = displayManager.setHiDPIBridgeResolution(
+                                        width: bridge.width,
+                                        height: bridge.height,
+                                        for: targetDisplay.id
+                                    )
+                                } label: {
+                                    Text("\(bridge.width)×\(bridge.height)")
+                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                        .monospacedDigit()
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5.5)
+                                        .foregroundStyle(isActive ? Color.white : Color.primary)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(isActive
+                                                    ? Color.green
+                                                    : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help("Switch \(targetDisplay.name) to \(bridge.resolutionLabel) HiDPI")
+                            }
                         }
                     }
+                    .padding(.top, 2)
+                } else if !builtInHiDPIOpts.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Fast HiDPI Switch · \(targetDisplay.name)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 4)
+
+                        HStack(spacing: 6) {
+                            ForEach(builtInHiDPIOpts.prefix(3)) { opt in
+                                let isActive = (opt.logicalWidth == targetDisplay.logicalWidth
+                                    && opt.logicalHeight == targetDisplay.logicalHeight
+                                    && opt.isHiDPI == targetDisplay.isHiDPI)
+                                Button {
+                                    _ = displayManager.setResolutionOption(opt, for: targetDisplay.id)
+                                } label: {
+                                    Text("\(opt.logicalWidth)×\(opt.logicalHeight)")
+                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                        .monospacedDigit()
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5.5)
+                                        .foregroundStyle(isActive ? Color.white : Color.primary)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(isActive
+                                                    ? Color.green
+                                                    : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
                 }
-                .padding(.top, 2)
             }
         }
     }
@@ -1038,7 +1396,7 @@ public struct PopoverDisplaysPage: View {
                     Text(display.name)
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
-                    Text("\(display.activeResolutionSummary)\(display.isHiDPI ? " · HiDPI" : "")")
+                    Text("\(display.activeResolutionSummary)\(display.effectiveIsHiDPI ? " · HiDPI" : "")")
                         .font(.system(size: 10, design: .rounded))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -1064,33 +1422,105 @@ public struct PopoverDisplaysPage: View {
                     .help("Toggle XDR Extra Brightness Boost")
                 }
 
-                if !display.resolutionOptions.isEmpty {
+                let hiDPIBridgeOptions = display.recommendedHiDPIBridgeOptions
+                if !display.resolutionOptions.isEmpty || !hiDPIBridgeOptions.isEmpty {
+                    let refreshModes = displayManager.availableRefreshModes(for: display)
                     Menu {
-                        ForEach(display.resolutionOptions.prefix(24)) { opt in
-                            if let topMode = opt.modes.first {
-                                Button {
-                                    _ = displayManager.applyResolutionMode(topMode, to: display.id)
-                                } label: {
-                                    HStack {
-                                        Text("\(opt.resolutionLabel)\(opt.isHiDPI ? " HiDPI" : "") · \(topMode.refreshRateLabel)")
-                                        if opt.logicalWidth == display.logicalWidth
-                                            && opt.logicalHeight == display.logicalHeight
-                                            && opt.isHiDPI == display.isHiDPI {
-                                            Image(systemName: "checkmark")
+                        if !hiDPIBridgeOptions.isEmpty {
+                            Section("High-Res HiDPI (Retina)") {
+                                ForEach(hiDPIBridgeOptions) { bridge in
+                                    let isCurrentBridge = display.isUsingHiDPIBridge
+                                        && display.bridgedHiDPIWidth == bridge.width
+                                        && display.bridgedHiDPIHeight == bridge.height
+                                    Button {
+                                        _ = displayManager.setHiDPIBridgeResolution(
+                                            width: bridge.width,
+                                            height: bridge.height,
+                                            for: display.id
+                                        )
+                                    } label: {
+                                        HStack {
+                                            Text("\(bridge.resolutionLabel) (HiDPI)")
+                                            if isCurrentBridge {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if !display.resolutionOptions.isEmpty {
+                            Section(hiDPIBridgeOptions.isEmpty ? "Resolutions" : "Native") {
+                                ForEach(display.resolutionOptions) { opt in
+                                    Button {
+                                        _ = displayManager.setResolutionOption(opt, for: display.id)
+                                    } label: {
+                                        HStack {
+                                            Text("\(opt.resolutionLabel)\(opt.isHiDPI ? " (HiDPI)" : "")")
+                                            if !display.isUsingHiDPIBridge
+                                                && opt.logicalWidth == display.logicalWidth
+                                                && opt.logicalHeight == display.logicalHeight
+                                                && opt.isHiDPI == display.isHiDPI {
+                                                Image(systemName: "checkmark")
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     } label: {
-                        Image(systemName: "aspectratio")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
+                        Text("\(display.effectiveLogicalWidth)×\(display.effectiveLogicalHeight)")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(display.isUsingHiDPIBridge ? .green : .secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        display.isUsingHiDPIBridge
+                                            ? Color.green.opacity(0.16)
+                                            : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+                                    )
+                            )
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("Quick Resolution Switcher")
+                    .help("Choose resolution (keeps current refresh rate)")
+
+                    if refreshModes.count > 1 {
+                        Menu {
+                            ForEach(refreshModes) { mode in
+                                Button {
+                                    _ = displayManager.setRefreshRate(mode.refreshRate, for: display.id)
+                                } label: {
+                                    HStack {
+                                        Text(mode.refreshRateLabel)
+                                        if abs(mode.refreshRate - display.effectiveRefreshRate) < 0.6 {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text("\(Int(round(display.effectiveRefreshRate)))Hz")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                                )
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Choose refresh rate (keeps current resolution)")
+                    }
                 }
             }
 

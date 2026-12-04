@@ -241,4 +241,16 @@ public final class DisplayModeService: @unchecked Sendable {
     public func restoreAllColorSyncTables() {
         CGDisplayRestoreColorSyncSettings()
     }
+
+    public func currentGammaTableTopRed(for displayID: CGDirectDisplayID) -> Float? {
+        var r = [CGGammaValue](repeating: 0, count: 256)
+        var g = [CGGammaValue](repeating: 0, count: 256)
+        var b = [CGGammaValue](repeating: 0, count: 256)
+        var count: UInt32 = 0
+        guard CGGetDisplayTransferByTable(displayID, 256, &r, &g, &b, &count) == .success,
+              count > 0 else {
+            return nil
+        }
+        return r[Int(count) - 1]
+    }
 }

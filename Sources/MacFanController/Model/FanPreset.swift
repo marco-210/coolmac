@@ -27,11 +27,11 @@ public enum BuiltinPresetType: String, Codable, CaseIterable, Sendable {
         case .auto:
             return "Apple Native SMC Thermal Control"
         case .silent:
-            return "Quiet fan profile up to 85°C"
+            return "Fan stop <50°C, quiet min RPM up to 85°C"
         case .balanced:
-            return "Linear ramp 45°C–80°C"
+            return "Proactive ramp 35°C–70°C (20%–100%, full speed at 70°C)"
         case .turbo:
-            return "Aggressive cooling ramp to 85% at 65°C"
+            return "Aggressive cooling ramp 35°C–60°C (40%–100%)"
         case .max:
             return "100% Duty cycle (Hardware Max)"
         }
@@ -225,31 +225,15 @@ public final class FanPresetManager: @unchecked Sendable {
 
         if let data = userDefaults.data(forKey: userDefaultsKey),
            let decoded = try? JSONDecoder().decode([CustomCurvePreset].self, from: data) {
-            self._customPresets = decoded
+            let filtered = decoded.filter {
+                $0.name != "Gaming Performance" && $0.name != "Studio Recording"
+            }
+            self._customPresets = filtered
+            if filtered.count != decoded.count {
+                saveCustomPresetsInternal()
+            }
         } else {
-            self._customPresets = [
-                CustomCurvePreset(
-                    name: "Gaming Performance",
-                    sensorBinding: .gpuPeak,
-                    controlPoints: [
-                        CurveControlPoint(temperature: 45.0, rpmPercentage: 25.0),
-                        CurveControlPoint(temperature: 65.0, rpmPercentage: 60.0),
-                        CurveControlPoint(temperature: 78.0, rpmPercentage: 85.0),
-                        CurveControlPoint(temperature: 88.0, rpmPercentage: 100.0)
-                    ]
-                ),
-                CustomCurvePreset(
-                    name: "Studio Recording",
-                    sensorBinding: .cpuAverage,
-                    controlPoints: [
-                        CurveControlPoint(temperature: 40.0, rpmPercentage: 0.0),
-                        CurveControlPoint(temperature: 65.0, rpmPercentage: 20.0),
-                        CurveControlPoint(temperature: 80.0, rpmPercentage: 50.0),
-                        CurveControlPoint(temperature: 92.0, rpmPercentage: 100.0)
-                    ]
-                )
-            ]
-            saveCustomPresetsInternal()
+            self._customPresets = []
         }
 
         if let manualData = userDefaults.data(forKey: manualRPMKey),
@@ -408,40 +392,39 @@ public final class FanPresetManager: @unchecked Sendable {
 
             case .silent:
                 let cpuTemp = snapshot.cpuTemperature
-                if cpuTemp >= 85.0 {
+                if cpuTemp < 50.0 {
+                    return (0.0, .manual)
+                } else if cpuTemp >= 85.0 {
                     let factor = min(1.0, (cpuTemp - 85.0) / 15.0)
                     let target = fan.minRPM + Float(factor) * (fan.maxRPM - fan.minRPM)
                     return (target, .manual)
                 } else {
-                    let quietRPM = min(fan.maxRPM, max(fan.minRPM, fan.minRPM + 300.0))
-                    return (quietRPM, .manual)
+                    return (fan.minRPM, .manual)
                 }
 
             case .balanced:
-                let cpuTemp = snapshot.cpuTemperature
-                if cpuTemp <= 45.0 {
-                    return (fan.minRPM, .manual)
-                } else if cpuTemp >= 80.0 {
-                    let target = fan.minRPM + 0.80 * (fan.maxRPM - fan.minRPM)
+                let thermalTemp = max(snapshot.cpuTemperature, snapshot.gpuTemperature)
+                if thermalTemp <= 35.0 {
+                    let target = fan.minRPM + 0.20 * (fan.maxRPM - fan.minRPM)
                     return (target, .manual)
+                } else if thermalTemp >= 70.0 {
+                    return (fan.maxRPM, .manual)
                 } else {
-                    let progress = (cpuTemp - 45.0) / (80.0 - 45.0)
-                    let target = fan.minRPM + Float(progress * 0.80) * (fan.maxRPM - fan.minRPM)
+                    let progress = (thermalTemp - 35.0) / (70.0 - 35.0)
+                    let target = fan.minRPM + Float(0.20 + progress * 0.80) * (fan.maxRPM - fan.minRPM)
                     return (target, .manual)
                 }
 
             case .turbo:
-                let cpuTemp = snapshot.cpuTemperature
-                if cpuTemp <= 40.0 {
-                    let target = fan.minRPM + 0.30 * (fan.maxRPM - fan.minRPM)
+                let thermalTemp = max(snapshot.cpuTemperature, snapshot.gpuTemperature)
+                if thermalTemp <= 35.0 {
+                    let target = fan.minRPM + 0.40 * (fan.maxRPM - fan.minRPM)
                     return (target, .manual)
-                } else if cpuTemp >= 65.0 {
-                    let progress = min(1.0, (cpuTemp - 65.0) / 20.0)
-                    let target = fan.minRPM + Float(0.85 + progress * 0.15) * (fan.maxRPM - fan.minRPM)
-                    return (target, .manual)
+                } else if thermalTemp >= 60.0 {
+                    return (fan.maxRPM, .manual)
                 } else {
-                    let progress = (cpuTemp - 40.0) / (65.0 - 40.0)
-                    let target = fan.minRPM + Float(0.30 + progress * 0.55) * (fan.maxRPM - fan.minRPM)
+                    let progress = (thermalTemp - 35.0) / (60.0 - 35.0)
+                    let target = fan.minRPM + Float(0.40 + progress * 0.60) * (fan.maxRPM - fan.minRPM)
                     return (target, .manual)
                 }
 

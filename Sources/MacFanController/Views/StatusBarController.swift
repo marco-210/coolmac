@@ -335,12 +335,13 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func updateButtonTitle(text: String, hasIcon: Bool) {
         guard let button = statusItem.button else { return }
-        statusItem.length = NSStatusItem.variableLength
         button.lineBreakMode = .byClipping
         if text.isEmpty {
             button.attributedTitle = NSAttributedString()
             button.title = ""
             button.imagePosition = hasIcon ? .imageOnly : .noImage
+            button.alignment = .center
+            statusItem.length = NSStatusItem.variableLength
             button.needsLayout = true
             button.needsDisplay = true
             return
@@ -348,7 +349,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
 
         let fullText = hasIcon ? " " + text : text
         let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.alignment = .natural
+        paragraphStyle.alignment = hasIcon ? .natural : .center
         paragraphStyle.lineBreakMode = .byClipping
         paragraphStyle.allowsDefaultTighteningForTruncation = false
         paragraphStyle.minimumLineHeight = Self.menuBarFont.pointSize
@@ -366,6 +367,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         )
         button.attributedTitle = attrTitle
         button.font = Self.menuBarFont
+        button.alignment = hasIcon ? .natural : .center
         if let cell = button.cell as? NSButtonCell {
             cell.wraps = false
             cell.isScrollable = true
@@ -374,6 +376,18 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             cell.font = Self.menuBarFont
         }
         button.imagePosition = hasIcon ? .imageLeading : .noImage
+
+        // Explicitly size statusItem.length from the measured monospaced-digit attributed title
+        // (+ icon width + symmetric horizontal pill padding) so the macOS menu bar selection pill
+        // never clips or lets trailing characters like "%" overflow past the right edge.
+        let textWidth = ceil(attrTitle.size().width)
+        let iconWidth: CGFloat = hasIcon ? ceil(button.image?.size.width ?? 22.0) : 0.0
+        let horizontalPadding: CGFloat = hasIcon ? 20.0 : 18.0
+        let desiredLength = ceil(iconWidth + textWidth + horizontalPadding)
+        if abs(statusItem.length - desiredLength) > 0.5 {
+            statusItem.length = desiredLength
+        }
+
         button.needsLayout = true
         button.needsDisplay = true
     }
